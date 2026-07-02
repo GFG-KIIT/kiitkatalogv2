@@ -1,25 +1,25 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { RegisterSwapPayload, SWAP_BRANCHES, SEMESTERS, SwapBranch } from '@/lib/types/swap';
 
 const MAX_PREFERRED = 4;
 
-export default function SwapRegisterPage() {
-  const router = useRouter();
-
-  const [form, setForm] = useState<RegisterSwapPayload>({
+function buildEmptyForm(email = ''): RegisterSwapPayload {
+  return {
     name: '',
-    email: '',
+    email,
     phone: '',
     branch: '' as SwapBranch,
     semester: '',
     currentSection: '',
     preferredSections: [],
-  });
+  };
+}
 
+export default function SwapRegisterPage() {
+  const [form, setForm] = useState<RegisterSwapPayload>(buildEmptyForm());
   const [sections, setSections] = useState<string[]>([]);
   const [sectionsConfigured, setSectionsConfigured] = useState(true);
   const [loadingSections, setLoadingSections] = useState(false);
@@ -28,21 +28,15 @@ export default function SwapRegisterPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [hasExisting, setHasExisting] = useState(false);
+  const [sessionEmail, setSessionEmail] = useState('');
 
-  // Pre-fill email from localStorage on mount
-  useEffect(() => {
-    const savedEmail = localStorage.getItem('swap_email');
-    if (savedEmail) {
-      setForm(prev => ({ ...prev, email: savedEmail }));
-      fetchExistingRequest(savedEmail);
-    }
-  }, []);
-
-  const fetchSections = useCallback(async (branch: string, semester: string) => {
+  const fetchSections = useCallback(async (branch: string, semester: string, resetSelections = true) => {
     if (!branch || !semester) return;
     setLoadingSections(true);
     setSections([]);
-    setForm(prev => ({ ...prev, currentSection: '', preferredSections: [] }));
+    if (resetSelections) {
+      setForm(prev => ({ ...prev, currentSection: '', preferredSections: [] }));
+    }
     try {
       const res = await fetch(
         `/api/swap/sections?branch=${encodeURIComponent(branch)}&semester=${encodeURIComponent(semester)}`
@@ -59,10 +53,10 @@ export default function SwapRegisterPage() {
     }
   }, []);
 
-  async function fetchExistingRequest(email: string) {
+  const fetchExistingRequest = useCallback(async (email: string) => {
     setFetchingExisting(true);
     try {
-      const res = await fetch(`/api/swap/my-request?email=${encodeURIComponent(email)}`);
+      const res = await fetch('/api/swap/my-request', { cache: 'no-store' });
       const data = await res.json();
       if (data.success && data.data) {
         const req = data.data;
@@ -76,14 +70,47 @@ export default function SwapRegisterPage() {
           currentSection: req.currentSection,
           preferredSections: req.preferredSections || [],
         });
-        fetchSections(req.branch, req.semester);
+        await fetchSections(req.branch, req.semester, false);
+        return;
+      }
+
+      if (data.success) {
+        setHasExisting(false);
+        setForm(buildEmptyForm(email));
+        setSections([]);
+        setSectionsConfigured(true);
       }
     } catch {
       // ignore
     } finally {
       setFetchingExisting(false);
     }
-  }
+  }, [fetchSections]);
+
+  // Pre-fill email from the authenticated Auth.js session and load active request state.
+  useEffect(() => {
+    async function loadSessionRequest() {
+      setFetchingExisting(true);
+      try {
+        const res = await fetch('/api/auth/session', { cache: 'no-store' });
+        const session = await res.json();
+        const email = session?.user?.email?.toLowerCase().trim() || '';
+
+        if (!email) return;
+
+        setSessionEmail(email);
+        setForm(prev => ({ ...prev, email }));
+        localStorage.setItem('swap_email', email);
+        await fetchExistingRequest(email);
+      } catch {
+        // Layout-level auth handles unauthorized users.
+      } finally {
+        setFetchingExisting(false);
+      }
+    }
+
+    loadSessionRequest();
+  }, [fetchExistingRequest]);
 
   function handleBranchChange(branch: SwapBranch) {
     setForm(prev => ({ ...prev, branch, currentSection: '', preferredSections: [] }));
@@ -110,6 +137,7 @@ export default function SwapRegisterPage() {
 
   async function handleSubmit() {
     setError('');
+    setSuccess(false);
 
     if (!form.name || !form.email || !form.branch || !form.semester || !form.currentSection) {
       setError('Please fill in all required fields.');
@@ -136,8 +164,8 @@ export default function SwapRegisterPage() {
       }
 
       localStorage.setItem('swap_email', form.email.toLowerCase().trim());
+      await fetchExistingRequest(form.email);
       setSuccess(true);
-      setTimeout(() => router.push('/swap/matches'), 1500);
     } catch {
       setError('Network error. Please try again.');
     } finally {
@@ -156,8 +184,13 @@ export default function SwapRegisterPage() {
       });
       const data = await res.json();
       if (data.success) {
-        localStorage.removeItem('swap_email');
-        router.push('/swap');
+        localStorage.setItem('swap_email', sessionEmail || form.email.toLowerCase().trim());
+        setSuccess(false);
+        setHasExisting(false);
+        setForm(buildEmptyForm(sessionEmail || form.email.toLowerCase().trim()));
+        setSections([]);
+        setSectionsConfigured(true);
+        await fetchExistingRequest(sessionEmail || form.email);
       } else {
         setError(data.message || 'Failed to withdraw request.');
       }
@@ -220,12 +253,11 @@ export default function SwapRegisterPage() {
             <input
               type="email"
               value={form.email}
-              onChange={e => setForm(p => ({ ...p, email: e.target.value }))}
-              onBlur={e => { if (e.target.value) fetchExistingRequest(e.target.value); }}
+              readOnly
               placeholder="yourname@kiit.ac.in"
-              className="w-full px-3 py-2.5 rounded-lg border border-border bg-background text-foreground text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+              className="w-full px-3 py-2.5 rounded-lg border border-border bg-muted text-foreground text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
             />
-            <p className="text-xs text-muted-foreground mt-1">Used to identify your request — no login required.</p>
+            <p className="text-xs text-muted-foreground mt-1">This is your signed-in KIIT email.</p>
           </div>
 
           {/* Phone */}
@@ -280,7 +312,7 @@ export default function SwapRegisterPage() {
               ) : !sectionsConfigured || sections.length === 0 ? (
                 <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-lg px-4 py-3">
                   <p className="text-sm text-amber-700 dark:text-amber-400">
-                    Sections for <strong>{form.branch} {form.semester}</strong> haven't been configured yet.
+                    Sections for <strong>{form.branch} {form.semester}</strong> have not been configured yet.
                   </p>
                 </div>
               ) : (
@@ -366,19 +398,19 @@ export default function SwapRegisterPage() {
 
           {success && (
             <p className="text-sm text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-900 rounded-lg px-4 py-3">
-              Request registered! Redirecting to your matches...
+              Request saved. You can view matches when ready.
             </p>
           )}
 
           <button
             onClick={handleSubmit}
-            disabled={loading || success || sections.length === 0}
+            disabled={loading || sections.length === 0}
             className="w-full py-3 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading ? 'Saving...' : hasExisting ? 'Update request' : 'Register request'}
           </button>
 
-          {hasExisting && !success && (
+          {hasExisting && (
             <button
               onClick={handleWithdraw}
               disabled={loading}

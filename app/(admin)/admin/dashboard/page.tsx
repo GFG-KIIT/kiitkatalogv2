@@ -1,11 +1,18 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { FileText, BookOpen, Users, CheckCircle, Clock, XCircle, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import PaperUploadForm from '../../_components/PaperUploadForm'
 import type { IContribution, ContributionStatus, PipelineStatus, IPipelineItem, IAdminStat, } from '@/lib/types/admin'
+
+interface SubjectOption {
+    _id: string
+    admin_name: string
+    display_name: string
+    is_active: boolean
+}
 
 // ── Sub-components ───────────────────────────────────────────────────────────
 
@@ -159,6 +166,7 @@ export default function AdminDashboardPage() {
     const [contributions, setContributions] = useState<IContribution[]>([])
     const [pipeline, setPipeline] = useState<IPipelineItem[]>([])
     const [stats, setStats] = useState<IAdminStat[]>([])
+    const [subjects, setSubjects] = useState<SubjectOption[]>([])
     const [activeTab, setActiveTab] = useState<FilterTab>('pending')
 
     useEffect(() => {
@@ -170,6 +178,11 @@ export default function AdminDashboardPage() {
 
         fetch('/api/admin/papers')
             .then(r => r.json()).then(j => { if (j.success) setPipeline(j.data) })
+
+        fetch('/api/admin/subjects')
+            .then(r => r.json())
+            .then(j => { if (j.success) setSubjects(j.subjects ?? []) })
+            .catch(() => setSubjects([]))
     }, [])
 
     const handleApprove = (id: string) =>
@@ -180,6 +193,7 @@ export default function AdminDashboardPage() {
 
     const filtered = activeTab === 'ALL' ? contributions : contributions.filter((c) => c.status === activeTab)
     const pendingCount = contributions.filter((c) => c.status === 'pending').length
+    const activeSubjects = useMemo(() => subjects.filter((subject) => subject.is_active), [subjects])
 
     return (
         <div className="min-h-full bg-background">
@@ -201,7 +215,7 @@ export default function AdminDashboardPage() {
                 <div>
                     <h2 className="mb-4 text-sm font-semibold text-foreground">Upload exam paper</h2>
                     <div className="rounded-lg border border-border bg-card p-5">
-                        <PaperUploadForm />
+                        <PaperUploadForm subjects={activeSubjects} />
                     </div>
                 </div>
 

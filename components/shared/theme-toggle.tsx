@@ -1,9 +1,9 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { useTheme } from 'next-themes'
 import { Sun, Moon } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useTheme } from './theme-provider'
 
 // ── ThemeToggle ───────────────────────────────────────────────────────────────
 // Sun/moon icon button. Cycles system → light → dark.

@@ -3,6 +3,19 @@ import { verifyAdminAuth } from '@/lib/auth';
 import dbConnect from '@/lib/mongodb';
 import { Paper, Subject } from '@/models';
 
+type ParseStatus = 'pending' | 'processing' | 'done' | 'failed' | 'needs_review';
+type PipelineStatus = 'COMPLETED' | 'PROCESSING' | 'FAILED' | 'PENDING';
+
+function toPipelineStatus(s: ParseStatus): PipelineStatus {
+    switch (s) {
+        case 'done':         return 'COMPLETED';
+        case 'processing':   return 'PROCESSING';
+        case 'failed':       return 'FAILED';
+        case 'needs_review': return 'FAILED';
+        case 'pending':      return 'PENDING';
+    }
+}
+
 export async function GET(request: NextRequest) {
     try {
         const { error } = await verifyAdminAuth(request);
@@ -15,7 +28,17 @@ export async function GET(request: NextRequest) {
             .sort({ createdAt: -1 })
             .lean()
 
-        return NextResponse.json({ success: true, data: papers })
+        // Transform raw Paper documents into IPipelineItem shape
+        const data = papers.map((p: any) => ({
+            paperId:      String(p._id),
+            displayName:  p.display_name,
+            subject:      (p.subject_id as any)?.display_name ?? '',
+            questions:    0,           // not yet tracked in Paper — placeholder
+            processedAt:  p.createdAt?.toISOString?.() ?? String(p.createdAt ?? ''),
+            status:       toPipelineStatus(p.parse_status ?? 'pending'),
+        }));
+
+        return NextResponse.json({ success: true, data })
     } catch (error) {
         return NextResponse.json(
             { success: false, message: 'Failed to fetch papers' },
