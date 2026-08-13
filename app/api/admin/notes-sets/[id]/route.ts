@@ -8,6 +8,29 @@ import {
   serverErrorResponse,
   isValidObjectId,
 } from '@/lib/api-utils';
+import { Types } from 'mongoose';
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/**
+ * Recomputes the aggregated content_types[] on a NotesSet by looking at all
+ * currently active notes that belong to it. Called after any note mutation
+ * (add, remove, content_type update).
+ */
+async function recomputeContentTypes(notesSetId: string | Types.ObjectId) {
+  const activeNotes = await Note.find({
+    notes_set_id: notesSetId,
+    is_active: true,
+  })
+    .select('content_type')
+    .lean();
+
+  const unique = [...new Set(activeNotes.map((n) => n.content_type))];
+
+  await NotesSet.findByIdAndUpdate(notesSetId, {
+    $set: { content_types: unique },
+  });
+}
 
 // ============================================================
 // GET /api/admin/notes-sets/:id
@@ -34,7 +57,7 @@ export async function GET(
       .populate({
         path: 'notes',
         select:
-          'title chapter content_type file_type file_url r2StorageKey upvote_count status is_active createdAt updatedAt',
+          'title chapter description content_type file_type file_url r2StorageKey upvote_count status is_active createdAt updatedAt',
       })
       .lean();
 
@@ -52,11 +75,11 @@ export async function GET(
 // PATCH /api/admin/notes-sets/:id
 //
 // Accepts a body with either or both of:
-//   - display_name: string        → updates the NotesSet's own display_name
-//   - updates: [{ note_id, fields_to_update }]  → per-note updates
+//   - display_name: string        → renames the NotesSet
+//   - updates: [{ note_id, fields_to_update }]  → per-note field updates
 //
-// The display_name field is independent of per-note updates. A request
-// can include just display_name, just updates, or both in the same call.
+// Per-note updates that change content_type will trigger a
+// recompute of the parent set's content_types[] aggregate.
 // ============================================================
 
 export async function PATCH(
@@ -88,28 +111,28 @@ export async function PATCH(
 
     // Track what happened
     let setNameUpdated = false;
+    let needsContentTypeRecompute = false;
     const results: Array<{ note_id: string; success: boolean; error?: string }> = [];
     const messages: string[] = [];
 
-    // ── Update NotesSet display_name (if provided) ──────────────────────────
+    // ── Update NotesSet display_name (if provided) ────────────────────────────
     if (typeof display_name === 'string') {
       const trimmed = display_name.trim();
-      if (trimmed.length === 0) {
-        // Silently ignore empty/whitespace-only — no error, just don't update
-      } else if (trimmed !== set.display_name) {
+      if (trimmed.length > 0 && trimmed !== set.display_name) {
         await NotesSet.findByIdAndUpdate(id, { display_name: trimmed });
         setNameUpdated = true;
         messages.push('set renamed');
       }
     }
 
-    // ── Per-note updates (if provided) ──────────────────────────────────────
+    // ── Per-note updates (if provided) ────────────────────────────────────────
     if (Array.isArray(updates) && updates.length > 0) {
       const validNoteIds = new Set(set.notes.map((n: any) => n.toString()));
 
       const allowedFields = new Set([
         'title',
         'chapter',
+        'description',
         'content_type',
         'file_type',
         'file_url',
@@ -139,7 +162,7 @@ export async function PATCH(
           continue;
         }
 
-        // Filter to only allow fields that should be editable
+        // Filter to only editable fields
         const sanitized: Record<string, any> = {};
         for (const [key, value] of Object.entries(update.fields_to_update)) {
           if (allowedFields.has(key)) {
@@ -156,12 +179,14 @@ export async function PATCH(
           continue;
         }
 
+        // If content_type is changing, schedule a recompute
+        if ('content_type' in sanitized) {
+          needsContentTypeRecompute = true;
+        }
+
         await Note.findByIdAndUpdate(update.note_id, sanitized);
 
-        results.push({
-          note_id: update.note_id,
-          success: true,
-        });
+        results.push({ note_id: update.note_id, success: true });
       }
 
       const okCount = results.filter((r) => r.success).length;
@@ -170,7 +195,11 @@ export async function PATCH(
       if (failedCount > 0) messages.push(`${failedCount} failed`);
     }
 
-    // If nothing was done, return success (no-op is still a valid request)
+    // ── Recompute content_types if any note's content_type changed ────────────
+    if (needsContentTypeRecompute) {
+      await recomputeContentTypes(id);
+    }
+
     if (messages.length === 0) {
       return NextResponse.json({ success: true, message: 'No changes applied' });
     }
@@ -181,6 +210,47 @@ export async function PATCH(
       ...(results.length > 0 ? { results } : {}),
     });
   } catch (error: any) {
-    return serverErrorResponse('update notes in set', error);
+    return serverErrorResponse('update notes set', error);
+  }
+}
+
+// ============================================================
+// DELETE /api/admin/notes-sets/:id
+// Hard-deletes the NotesSet and ALL member Note documents.
+// Notes have no meaning outside a set.
+// ============================================================
+
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { error } = await verifyAdminAuth(request);
+    if (error) return error;
+
+    const { id } = await params;
+    if (!isValidObjectId(id)) {
+      return invalidIdResponse('notesSetId');
+    }
+
+    await dbConnect();
+
+    const set = await NotesSet.findById(id).select('notes display_name').lean();
+    if (!set) {
+      return notFoundResponse('NotesSet');
+    }
+
+    // Delete all member notes first
+    const noteDeleteResult = await Note.deleteMany({ notes_set_id: id });
+
+    // Delete the set itself
+    await NotesSet.findByIdAndDelete(id);
+
+    return NextResponse.json({
+      success: true,
+      message: `Notes set "${set.display_name}" and ${noteDeleteResult.deletedCount} note(s) deleted`,
+    });
+  } catch (error: any) {
+    return serverErrorResponse('delete notes set', error);
   }
 }

@@ -1,8 +1,10 @@
 // ============================================================
 // NOTE COLLECTION
 // ============================================================
-// Covers both PPTs and written notes uploaded by admins/contributors.
-// Organized by subject and chapter/unit.
+// A single document file (PDF / PPT / PPTX) uploaded by an
+// admin or contributor. Each Note belongs to exactly one
+// NotesSet; subject and semester context is derived from the
+// NotesSet → Subject → Semester chain, never stored here.
 // Upvote system surfaces best content naturally.
 // ============================================================
 
@@ -15,8 +17,8 @@ import mongoose, { Schema, model, Types, Document } from 'mongoose';
 export interface INote extends Document {
   _id: Types.ObjectId;
 
-  subject_id: Types.ObjectId;
-  semester_id: Types.ObjectId;
+  // Parent set — every Note must belong to a NotesSet
+  notes_set_id: Types.ObjectId;
 
   content_type:
     | 'teacher-material'
@@ -30,20 +32,32 @@ export interface INote extends Document {
 
   title: string;
 
+  // Chapter or unit this note covers
+  // e.g. "Unit 3 — Search Algorithms" or "Chapter 5"
   chapter: string;
 
-  drive_file_id: string;
+  // Short description shown in the notes browser (optional)
+  description: string;
 
+  // For Google Drive hosted files (legacy / optional)
+  drive_file_id: string;
   drive_view_url: string;
 
-  
+  // Public CDN URL used by the frontend viewer
   file_url: string;
+
+  // Internal R2/S3 object key for storage management
+  // (delete, replace, migration, signed URLs)
   r2StorageKey: string;
 
+  // Upvote count — denormalized for fast sorting.
+  // Actual voter IDs stored on User.upvoted_note_ids.
   upvote_count: number;
 
   uploaded_by: Types.ObjectId;
 
+  // Default state is "pending".
+  // Admin uploads are explicitly set to "approved" at creation.
   status:
     | 'pending'
     | 'approved'
@@ -63,35 +77,25 @@ const NoteSchema = new Schema<INote>(
   {
     _id: { type: Types.ObjectId, auto: true },
 
-    subject_id: {
+    notes_set_id: {
       type: Types.ObjectId,
-      ref: 'Subject',
-      required: true,
-    },
-
-    semester_id: {
-      type: Types.ObjectId,
-      ref: 'Semester',
+      ref: 'NotesSet',
       required: true,
     },
 
     content_type: {
       type: String,
-
       enum: [
         'teacher-material',
         'student-handwritten',
         'student-typed',
       ],
-
       required: true,
     },
 
     file_type: {
       type: String,
-
       enum: ['pdf', 'ppt', 'pptx'],
-
       required: true,
     },
 
@@ -101,9 +105,13 @@ const NoteSchema = new Schema<INote>(
       trim: true,
     },
 
-    // Chapter or unit this note covers
-    // e.g. "Unit 3 — Search Algorithms" or "Chapter 5"
     chapter: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+
+    description: {
       type: String,
       trim: true,
       default: '',
@@ -127,15 +135,11 @@ const NoteSchema = new Schema<INote>(
     },
 
     // Internal R2/S3 object key
-    // Required for storage management operations
-    // like delete, replace, migration, signed URLs etc.
     r2StorageKey: {
       type: String,
       default: '',
     },
 
-    // Upvote count — denormalized for fast sorting
-    // Actual voter IDs stored on User.upvoted_note_ids
     upvote_count: {
       type: Number,
       default: 0,
@@ -148,15 +152,10 @@ const NoteSchema = new Schema<INote>(
       required: true,
     },
 
-    // Default state is always "pending".
-    // Admin uploads can explicitly set status = "approved"
-    // at creation time from backend logic.
     status: {
       type: String,
-
       enum: ['pending', 'approved', 'rejected'],
-
-      default: 'pending', 
+      default: 'pending',
     },
 
     is_active: {
@@ -174,24 +173,14 @@ const NoteSchema = new Schema<INote>(
 // INDEXES
 // ============================================================
 
-// Most common query: notes for a subject, sorted by upvotes
-NoteSchema.index({
-  subject_id: 1,
-  status: 1,
-  upvote_count: -1,
-});
+// Primary access pattern: all active notes in a set
+NoteSchema.index({ notes_set_id: 1, is_active: 1 });
 
-// Chapter-level browsing
-NoteSchema.index({
-  subject_id: 1,
-  chapter: 1,
-});
+// Sorting within a set by upvotes
+NoteSchema.index({ notes_set_id: 1, upvote_count: -1 });
 
 // Filter by note categories
-NoteSchema.index({
-  content_type: 1,
-  file_type: 1,
-});
+NoteSchema.index({ content_type: 1, file_type: 1 });
 
 // ============================================================
 // MODEL EXPORT
