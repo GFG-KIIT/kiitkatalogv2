@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import dbConnect from '@/lib/mongodb'
 import { Subject, Semester, Paper, Question } from '@/models'
+import { SubjectTabs } from '@/components/subject/subject-tabs'
 
 // Shared header + tab bar for all subject sub-pages (PYQs, Notes, etc.).
 // Next.js 16 Server Component — params is a Promise. It is passed down and awaited inside Suspense boundaries to avoid blocking the route.
@@ -114,6 +115,17 @@ function SubjectHeaderSkeleton() {
   )
 }
 
+async function TabsWrapper({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  return (
+    <div className="border-b border-border bg-background">
+      <div className="mx-auto max-w-7xl px-4 sm:px-8">
+        <SubjectTabs id={id} />
+      </div>
+    </div>
+  )
+}
+
 export default function SubjectLayout({ params, children }: SubjectLayoutProps) {
   return (
     <div className="flex min-h-screen flex-col">
@@ -121,6 +133,10 @@ export default function SubjectLayout({ params, children }: SubjectLayoutProps) 
       {/* ── Subject header ───────────────────────────────────────────────── */}
       <Suspense fallback={<SubjectHeaderSkeleton />}>
         <SubjectHeader params={params} />
+      </Suspense>
+
+      <Suspense>
+        <TabsWrapper params={params} />
       </Suspense>
 
       {/* ── Page content ─────────────────────────────────────────────────── */}

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { ThumbsUp, Download, FileText, Presentation, PenLine } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { INote, NoteFileType } from '@/lib/types/notes'
@@ -40,9 +41,10 @@ const FILE_TYPE_CONFIG: Record<NoteFileType, {
 
 interface NoteCardProps {
   note: INote
+  subjectId: string
 }
 
-export function NoteCard({ note }: NoteCardProps) {
+export function NoteCard({ note, subjectId }: NoteCardProps) {
   const [upvoted, setUpvoted] = useState(false)
   const config = FILE_TYPE_CONFIG[note.fileType]
   const FileIcon = config.icon
@@ -119,10 +121,8 @@ export function NoteCard({ note }: NoteCardProps) {
           <p className="truncate text-xs font-medium text-foreground">{note.uploader}</p>
           <p className="text-[10px] text-muted-foreground">{note.uploadedAt}</p>
         </div>
-        <a
-          href={note.fileUrl}
-          target="_blank"
-          rel="noopener noreferrer"
+        <Link
+          href={`/subject/${subjectId}/notes/${note.id}`}
           className={cn(
             'flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5',
             'text-xs font-medium text-foreground shadow-sm',
@@ -130,9 +130,9 @@ export function NoteCard({ note }: NoteCardProps) {
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
           )}
         >
-          <Download className="size-3" />
+          <FileText className="size-3" />
           View
-        </a>
+        </Link>
       </div>
     </div>
   )
