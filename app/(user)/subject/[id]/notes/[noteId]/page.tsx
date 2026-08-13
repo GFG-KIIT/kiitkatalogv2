@@ -3,20 +3,14 @@
 import { use, useEffect, useState } from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
-import { FileText, ArrowLeft, Download, ChevronLeft, ChevronRight } from 'lucide-react'
+import { FileText, ArrowLeft, Download } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-// Dynamic import for react-pdf to avoid SSR issues
-const Document = dynamic(() => import('react-pdf').then((mod) => mod.Document), { ssr: false })
-const Page = dynamic(() => import('react-pdf').then((mod) => mod.Page), { ssr: false })
-import { pdfjs } from 'react-pdf'
-import 'react-pdf/dist/Page/AnnotationLayer.css'
-import 'react-pdf/dist/Page/TextLayer.css'
-
-pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url,
-).toString()
+// Dynamic import for PDF viewer to avoid SSR issues
+const NotePdfViewer = dynamic(
+  () => import('@/components/subject/note-pdf-viewer').then((mod) => mod.NotePdfViewer),
+  { ssr: false }
+)
 
 import type { INote } from '@/lib/types/notes'
 import { fetchNote } from '@/lib/api-client'
@@ -210,33 +204,11 @@ export default function NoteViewerPage({
             </div>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-4 flex flex-col items-center">
-            <Document
-              file={pdfUrl}
-              onLoadSuccess={onDocumentLoadSuccess}
-              loading={
-                <div className="flex items-center justify-center p-12">
-                  <span className="text-sm text-muted-foreground">Loading PDF...</span>
-                </div>
-              }
-              error={
-                <div className="flex items-center justify-center p-12">
-                  <span className="text-sm text-destructive">Failed to load PDF</span>
-                </div>
-              }
-            >
-              {Array.from(new Array(numPages || 0), (el, index) => (
-                <div key={`page_${index + 1}`} className="mb-4 bg-white shadow-md ring-1 ring-border/50">
-                  <Page 
-                    pageNumber={index + 1} 
-                    scale={scale} 
-                    renderTextLayer={true}
-                    renderAnnotationLayer={false}
-                  />
-                </div>
-              ))}
-            </Document>
-          </div>
+          <NotePdfViewer
+            pdfUrl={pdfUrl}
+            scale={scale}
+            onDocumentLoadSuccess={onDocumentLoadSuccess}
+          />
         )}
       </div>
     </div>
