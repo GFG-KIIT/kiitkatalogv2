@@ -4,11 +4,12 @@ import {
   ApiPaper,
   ApiQuestion,
   ApiNote,
+  ApiNotesSet,
   ApiSemesterSubjectSummary,
 } from "@/lib/types/types";
 import type { ISemesterDoc } from "@/lib/types/semesters";
 import type { IPaperRecord } from "@/lib/types/papers";
-import type { INote, NoteFileType } from "@/lib/types/notes";
+import type { INote, NoteFileType, INotesSetClient } from "@/lib/types/notes";
 import type { IQuestion, ISolution } from "@/lib/types/questions";
 import type { ISubjectCard } from "@/lib/types/subjects";
 
@@ -102,13 +103,26 @@ function toNote(note: ApiNote): INote {
     description: note.chapter || note.content_type,
     fileType,
     fileUrl: note.file_url || note.drive_view_url || "#",
+    r2StorageKey: (note as any).r2StorageKey || "",
     subjectId: asId(note.subject_id),
-    uploader: note.uploaded_by ? asId(note.uploaded_by) : "Contributor",
+    uploader: note.uploaded_by ? ((note.uploaded_by as any).name || asId(note.uploaded_by)) : "Contributor",
     uploaderEmail: "",
     uploadedAt: uploadedAt(note.createdAt),
     upvotes: note.upvote_count ?? 0,
     isChapterWise: Boolean(note.chapter),
     tags: [note.chapter, note.content_type].filter(Boolean) as string[],
+  };
+}
+
+function toNotesSet(set: ApiNotesSet): INotesSetClient {
+  return {
+    id: asId(set._id),
+    subjectId: asId(set.subject_id),
+    displayName: set.display_name,
+    contentTypes: set.content_types ?? [],
+    noteCount: (set.notes as any[])?.length ?? 0,
+    createdAt: set.createdAt ?? "",
+    updatedAt: set.updatedAt ?? "",
   };
 }
 
@@ -176,4 +190,19 @@ export async function fetchNotes(subjectId: string): Promise<INote[]> {
     `/api/subjects/${subjectId}/materials`
   );
   return notes.map(toNote);
+}
+
+export async function fetchNotesSets(subjectId: string): Promise<INotesSetClient[]> {
+  const sets = await getData<ApiNotesSet[]>(`/api/subjects/${subjectId}/notes-sets`);
+  return sets.map(toNotesSet);
+}
+
+export async function fetchNotesForSet(setId: string): Promise<INote[]> {
+  const notes = await getData<ApiNote[]>(`/api/notes-sets/${setId}/notes`);
+  return notes.map(toNote);
+}
+
+export async function fetchNote(noteId: string): Promise<INote> {
+  const note = await getData<ApiNote>(`/api/notes/${noteId}`);
+  return toNote(note);
 }

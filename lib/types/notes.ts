@@ -10,6 +10,7 @@ export interface INote {
   description: string
   fileType: NoteFileType
   fileUrl: string           // Cloudflare R2 public URL (mock)
+  r2StorageKey?: string     // For presigned URLs
   subjectId: string
   uploader: string
   uploaderEmail: string
@@ -18,4 +19,14 @@ export interface INote {
   isChapterWise: boolean
   unit?: number
   tags: string[]
+}
+
+export interface INotesSetClient {
+  id: string
+  subjectId: string
+  displayName: string
+  contentTypes: string[]
+  noteCount: number
+  createdAt: string
+  updatedAt: string
 }

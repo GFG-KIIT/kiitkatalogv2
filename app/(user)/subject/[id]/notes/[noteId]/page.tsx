@@ -13,10 +13,13 @@ import { pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/AnnotationLayer.css'
 import 'react-pdf/dist/Page/TextLayer.css'
 
-pdfjs.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`
+pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+  'pdfjs-dist/build/pdf.worker.min.mjs',
+  import.meta.url,
+).toString()
 
 import type { INote } from '@/lib/types/notes'
-import { fetchNotes } from '@/lib/api-client'
+import { fetchNote } from '@/lib/api-client'
 
 export default function NoteViewerPage({
   params,
@@ -31,24 +34,17 @@ export default function NoteViewerPage({
   const [numPages, setNumPages] = useState<number>()
   const [scale, setScale] = useState<number>(1.0)
   const [pdfDocument, setPdfDocument] = useState<any>(null)
+  const [pdfUrl, setPdfUrl] = useState<string>('#')
 
   useEffect(() => {
     let alive = true
     setIsLoading(true)
 
-    // For now we fetch all notes and find the specific one.
-    // In the future this should be `fetchNote(noteId)`
-    fetchNotes(id)
+    fetchNote(noteId)
       .then((data) => {
         if (!alive) return
-        const found = data.find(n => n.id === noteId)
-        if (found) {
-          setNote(found)
-          setError(null)
-        } else {
-          setNote(null)
-          setError('Note not found')
-        }
+        setNote(data)
+        setError(null)
       })
       .catch((error: any) => {
         if (!alive) return
@@ -61,6 +57,30 @@ export default function NoteViewerPage({
 
     return () => { alive = false }
   }, [id, noteId])
+
+  useEffect(() => {
+    if (!note) return
+
+    if (!note.r2StorageKey) {
+      if (note.fileUrl && note.fileUrl !== '#') setPdfUrl(note.fileUrl)
+      return
+    }
+
+    let alive = true
+    fetch(`/api/r2-read-url?r2StorageKey=${encodeURIComponent(note.r2StorageKey)}`)
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to fetch presigned URL')
+        return res.json()
+      })
+      .then((url) => {
+        if (alive) setPdfUrl(url)
+      })
+      .catch((error) => {
+        console.error('Error fetching R2 URL:', error)
+      })
+
+    return () => { alive = false }
+  }, [note])
 
   function onDocumentLoadSuccess(pdf: any) {
     setNumPages(pdf.numPages)
@@ -102,10 +122,6 @@ export default function NoteViewerPage({
       </div>
     )
   }
-
-  // Use a placeholder URL or note.fileUrl
-  // NOTE: If using R2, you would fetch the presigned URL here just like PaperViewer.
-  const pdfUrl = note.fileUrl && note.fileUrl !== '#' ? note.fileUrl : '/sample-document.pdf'
 
   return (
     <div className="flex flex-1 flex-col">

@@ -4,9 +4,8 @@ import { use, useEffect, useState } from 'react'
 import { PenLine, BookOpen, ArrowLeft, FolderOpen } from 'lucide-react'
 import { NoteCard } from '@/components/notes/note-card'
 import { cn } from '@/lib/utils'
-import type { INote, NoteFileType } from '@/lib/types/notes'
-import { fetchNotes } from '@/lib/api-client'
-import { getMockNotesSets } from '@/lib/mock/notes-sets'
+import type { INote, NoteFileType, INotesSetClient } from '@/lib/types/notes'
+import { fetchNotesSets, fetchNotesForSet } from '@/lib/api-client'
 
 // ── NotesPage ─────────────────────────────────────────────────────────────────
 // Community notes browser for a single subject.
@@ -25,8 +24,8 @@ const FILTER_OPTIONS: { label: string; value: FilterType }[] = [
 
 export default function NotesPage({ params }: { params: Promise<{ id: string }> }) {
   const { id }    = use(params)
-  const [allNotesSets, setAllNotesSets] = useState<any[]>([])
-  const [selectedSet, setSelectedSet] = useState<any | null>(null)
+  const [allNotesSets, setAllNotesSets] = useState<INotesSetClient[]>([])
+  const [selectedSet, setSelectedSet] = useState<INotesSetClient | null>(null)
   
   const [allNotes, setAllNotes] = useState<INote[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -36,8 +35,14 @@ export default function NotesPage({ params }: { params: Promise<{ id: string }> 
   const [sortOrder,    setSortOrder]    = useState<SortOrder>('upvotes')
 
   useEffect(() => {
-    // Load Note Sets (Mocked for now)
-    setAllNotesSets(getMockNotesSets(id))
+    let alive = true
+    fetchNotesSets(id)
+      .then(sets => {
+        if (alive) setAllNotesSets(sets)
+      })
+      .catch(console.error)
+    
+    return () => { alive = false }
   }, [id])
 
   useEffect(() => {
@@ -48,12 +53,10 @@ export default function NotesPage({ params }: { params: Promise<{ id: string }> 
 
     // For now we fetch all notes for the subject and filter by the ones in the set.
     // In the future this should be `fetchNotesForSet(selectedSet._id)`
-    fetchNotes(id)
+    fetchNotesForSet(selectedSet.id)
       .then((data) => {
         if (!alive) return
-        // Filter notes that belong to this set based on the mock IDs
-        const setNotes = data.filter(n => selectedSet.notes.includes(n.id))
-        setAllNotes(setNotes)
+        setAllNotes(data)
         setError(null)
       })
       .catch((error: any) => {
@@ -94,7 +97,7 @@ export default function NotesPage({ params }: { params: Promise<{ id: string }> 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {allNotesSets.map(set => (
               <div 
-                key={set._id}
+                key={set.id}
                 onClick={() => setSelectedSet(set)}
                 className="flex cursor-pointer flex-col gap-3 rounded-lg border border-border bg-card p-4 transition-colors duration-75 hover:border-border/80"
               >
@@ -103,13 +106,13 @@ export default function NotesPage({ params }: { params: Promise<{ id: string }> 
                     <FolderOpen className="size-5 text-primary" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-semibold text-foreground line-clamp-1">{set.display_name}</h3>
-                    <p className="text-xs text-muted-foreground">{set.notes.length} notes</p>
+                    <h3 className="text-sm font-semibold text-foreground line-clamp-1">{set.displayName}</h3>
+                    <p className="text-xs text-muted-foreground">{set.noteCount} notes</p>
                   </div>
                 </div>
-                {set.content_types && set.content_types.length > 0 && (
+                {set.contentTypes && set.contentTypes.length > 0 && (
                   <div className="mt-1 flex flex-wrap gap-1">
-                    {set.content_types.map((type: string) => (
+                    {set.contentTypes.map((type: string) => (
                       <span key={type} className="rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
                         {type}
                       </span>
@@ -146,7 +149,7 @@ export default function NotesPage({ params }: { params: Promise<{ id: string }> 
             <ArrowLeft className="size-3" />
             Back to sets
           </button>
-          <h2 className="text-base font-semibold text-foreground">{selectedSet.display_name}</h2>
+          <h2 className="text-base font-semibold text-foreground">{selectedSet.displayName}</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {allNotes.length} notes in this set
           </p>

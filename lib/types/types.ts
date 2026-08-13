@@ -75,3 +75,14 @@ export interface ApiNote {
   uploaded_by?: unknown
   createdAt?: string
 }
+
+export interface ApiNotesSet {
+  _id: string
+  subject_id: string
+  notes?: string[] | unknown[]
+  display_name: string
+  content_types?: string[]
+  created_by?: unknown
+  createdAt?: string
+  updatedAt?: string
+}
