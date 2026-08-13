@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import { Button } from '@/components/ui/button'
-import { X } from 'lucide-react'
+import { X, AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react'
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -13,28 +13,19 @@ interface Subject {
     is_active?: boolean
 }
 
-interface Semester {
-    _id: string
-    semester_number: number
-    branch: string
-    school: string
-}
-
-interface NotesSetSummary {
-    id: string
-    subject_id: string
-    subject_admin_name: string
-    subject_display_name: string
-    display_name: string
-    note_count: number
-}
-
 interface FileEntry {
     title: string
     chapter: string
     file: File | null
-    r2StorageKey: string
-    file_url: string
+}
+
+type UploadPhase = 'idle' | 'uploading' | 'saving' | 'done' | 'error'
+
+// Per-file upload progress
+interface FileProgress {
+    name: string
+    status: 'pending' | 'uploading' | 'done' | 'error'
+    percent: number // 0–100
 }
 
 interface UploadModalProps {
@@ -42,276 +33,269 @@ interface UploadModalProps {
     onUploaded: () => void
 }
 
-// ── Input styling ────────────────────────────────────────────────────────
+// ── Styling constants ─────────────────────────────────────────────────────
 
 const inputClass =
     'w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-colors duration-75'
 
-const labelClass = 'space-y-1 text-sm text-foreground'
+const labelClass = 'flex flex-col gap-1 text-sm text-foreground'
 
 // ── Component ────────────────────────────────────────────────────────────
 
 export default function UploadModal({ onClose, onUploaded }: UploadModalProps) {
     // ── Data ──────────────────────────────────────────────────────────────
     const [subjects, setSubjects] = useState<Subject[]>([])
-    const [allSets, setAllSets] = useState<NotesSetSummary[]>([])
 
-    // ── Subject & semester ────────────────────────────────────────────────
+    // ── Form fields ───────────────────────────────────────────────────────
     const [subjectId, setSubjectId] = useState('')
-    const [resolvedSemesters, setResolvedSemesters] = useState<Semester[]>([])
-    const [semesterId, setSemesterId] = useState('')
-    const [semesterError, setSemesterError] = useState<string | null>(null)
-    const [resolvingSemester, setResolvingSemester] = useState(false)
-
-    // ── Add to existing vs create new ─────────────────────────────────────
-    const [mode, setMode] = useState<'new' | 'existing'>('new')
+    const [subjectSearch, setSubjectSearch] = useState('')
+    const [dropdownOpen, setDropdownOpen] = useState(false)
     const [displayName, setDisplayName] = useState('')
-    const [existingSetId, setExistingSetId] = useState('')
-    const [filteredSets, setFilteredSets] = useState<NotesSetSummary[]>([])
-
-    // ── File entries ──────────────────────────────────────────────────────
     const [contentType, setContentType] = useState('teacher-material')
     const [fileType, setFileType] = useState('pdf')
     const [fileEntries, setFileEntries] = useState<FileEntry[]>([
-        { title: '', chapter: '', file: null, r2StorageKey: '', file_url: '' },
+        { title: '', chapter: '', file: null },
     ])
 
-    // ── Status ────────────────────────────────────────────────────────────
-    const [uploading, setUploading] = useState(false)
-    const [error, setError] = useState<string | null>(null)
-    const [success, setSuccess] = useState<string | null>(null)
+    // ── Upload state ──────────────────────────────────────────────────────
+    const [phase, setPhase] = useState<UploadPhase>('idle')
+    const [fileProgress, setFileProgress] = useState<FileProgress[]>([])
+    const [alertMessage, setAlertMessage] = useState<string | null>(null)
 
-    // ── Load subjects + all sets on mount ─────────────────────────────────
+    // ── Load subjects on mount ────────────────────────────────────────────
     useEffect(() => {
         fetch('/api/admin/subjects')
             .then((r) => r.json())
             .then((d) => setSubjects(d.subjects ?? []))
-
-        fetch('/api/admin/notes-sets')
-            .then((r) => r.json())
-            .then((d) => {
-                if (d.success) setAllSets(d.data ?? [])
-            })
     }, [])
 
-    // ── Filter existing sets when subject changes ─────────────────────────
-    useEffect(() => {
-        if (!subjectId) {
-            setFilteredSets([])
-            return
-        }
-        setFilteredSets(allSets.filter((s) => s.subject_id === subjectId))
-    }, [subjectId, allSets])
+    // ── Subject search filter ─────────────────────────────────────────────
+    const filteredSubjects = useMemo(() => {
+        if (!subjectSearch.trim()) return subjects
+        const q = subjectSearch.toLowerCase()
+        return subjects.filter(
+            (s) =>
+                s.admin_name.toLowerCase().includes(q) ||
+                s.display_name.toLowerCase().includes(q)
+        )
+    }, [subjects, subjectSearch])
 
-    // ── Resolve semesters when subject changes ────────────────────────────
-    useEffect(() => {
-        if (!subjectId) {
-            setResolvedSemesters([])
-            setSemesterId('')
-            setSemesterError(null)
-            return
-        }
+    const selectedSubject = subjects.find((s) => s._id === subjectId)
 
-        setResolvingSemester(true)
-        setSemesterError(null)
-        setSemesterId('')
-
-        fetch(`/api/admin/subjects/${subjectId}/semesters`)
-            .then((r) => r.json())
-            .then((result) => {
-                if (!result.success || !result.semesters) {
-                    setSemesterError('Failed to load semesters')
-                    setResolvedSemesters([])
-                    return
-                }
-
-                const sems = result.semesters as Semester[]
-                setResolvedSemesters(sems)
-
-                if (sems.length === 0) {
-                    setSemesterError('This subject is not assigned to any active semester.')
-                } else if (sems.length === 1) {
-                    setSemesterId(sems[0]._id)
-                }
-                // 2+ — user picks from dropdown; semesterId stays empty
-            })
-            .catch(() => setSemesterError('Network error'))
-            .finally(() => setResolvingSemester(false))
-    }, [subjectId])
+    const handleSelectSubject = (id: string) => {
+        setSubjectId(id)
+        setSubjectSearch('')
+        setDropdownOpen(false)
+    }
 
     // ── File entry helpers ────────────────────────────────────────────────
-    const addFileEntry = () => {
-        setFileEntries((prev) => [
-            ...prev,
-            { title: '', chapter: '', file: null, r2StorageKey: '', file_url: '' },
-        ])
-    }
+    const addEntry = () =>
+        setFileEntries((prev) => [...prev, { title: '', chapter: '', file: null }])
 
-    const removeFileEntry = (index: number) => {
-        setFileEntries((prev) => prev.filter((_, i) => i !== index))
-    }
+    const removeEntry = (i: number) =>
+        setFileEntries((prev) => prev.filter((_, idx) => idx !== i))
 
-    const handleMultipleFiles = (files: FileList) => {
-        const newEntries = Array.from(files).map((file) => ({
-            title: file.name.replace(/\.[^/.]+$/, ''),
-            chapter: '',
-            file,
-            r2StorageKey: '',
-            file_url: '',
-        }))
-        setFileEntries(newEntries)
-    }
-
-    const updateEntry = (index: number, field: keyof FileEntry, value: any) => {
+    const updateEntry = (i: number, patch: Partial<FileEntry>) =>
         setFileEntries((prev) =>
-            prev.map((entry, i) => (i === index ? { ...entry, [field]: value } : entry))
+            prev.map((e, idx) => (idx === i ? { ...e, ...patch } : e))
+        )
+
+    const handleMultiDrop = (files: FileList) => {
+        setFileEntries(
+            Array.from(files).map((f) => ({
+                title: f.name.replace(/\.[^/.]+$/, ''),
+                chapter: '',
+                file: f,
+            }))
         )
     }
 
-    // ── Upload to R2 ──────────────────────────────────────────────────────
-    const uploadToR2 = async (file: File, index: number) => {
-        const selectedSubject = subjects.find((s) => s._id === subjectId)
+    // ── Validation ────────────────────────────────────────────────────────
+    const validate = (): string | null => {
+        if (!subjectId) return 'Please select a subject.'
+        if (!displayName.trim()) return 'Please enter a set display name.'
+        if (fileEntries.length === 0) return 'Add at least one file.'
+        for (let i = 0; i < fileEntries.length; i++) {
+            if (!fileEntries[i].title.trim()) return `File ${i + 1}: title is required.`
+            if (!fileEntries[i].file) return `File ${i + 1}: no file selected.`
+        }
+        return null
+    }
+
+    // ── Upload a single file to R2 via presigned URL ──────────────────────
+    const uploadOneFile = async (
+        file: File,
+        index: number
+    ): Promise<{ r2StorageKey: string; file_url: string }> => {
         const subjectCode = selectedSubject?.admin_name ?? subjectId
         const prefix = `notes_${subjectCode}_${contentType}_${index + 1}`
+
+        // Mark as uploading
+        setFileProgress((prev) =>
+            prev.map((p, i) => (i === index ? { ...p, status: 'uploading', percent: 0 } : p))
+        )
 
         const urlRes = await fetch('/api/admin/upload/generate-url', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ keyname_prefix: prefix, folder: 'notes' }),
         })
-        if (!urlRes.ok) throw new Error('Failed to generate upload URL')
+        if (!urlRes.ok) throw new Error(`Failed to generate presigned URL for file ${index + 1}`)
         const { presignedUrl, s3Key } = await urlRes.json()
 
-        const uploadRes = await fetch(presignedUrl, {
-            method: 'PUT',
-            body: file,
-            headers: { 'Content-Type': 'application/pdf' },
+        // Upload via XHR so we get progress events
+        await new Promise<void>((resolve, reject) => {
+            const xhr = new XMLHttpRequest()
+            xhr.open('PUT', presignedUrl)
+            xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+
+            xhr.upload.onprogress = (evt) => {
+                if (evt.lengthComputable) {
+                    const pct = Math.round((evt.loaded / evt.total) * 100)
+                    setFileProgress((prev) =>
+                        prev.map((p, i) => (i === index ? { ...p, percent: pct } : p))
+                    )
+                }
+            }
+
+            xhr.onload = () => {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    setFileProgress((prev) =>
+                        prev.map((p, i) =>
+                            i === index ? { ...p, status: 'done', percent: 100 } : p
+                        )
+                    )
+                    resolve()
+                } else {
+                    setFileProgress((prev) =>
+                        prev.map((p, i) => (i === index ? { ...p, status: 'error' } : p))
+                    )
+                    reject(new Error(`R2 upload failed (${xhr.status}) for file ${index + 1}`))
+                }
+            }
+
+            xhr.onerror = () => {
+                setFileProgress((prev) =>
+                    prev.map((p, i) => (i === index ? { ...p, status: 'error' } : p))
+                )
+                reject(new Error(`Network error uploading file ${index + 1}`))
+            }
+
+            xhr.send(file)
         })
-        if (!uploadRes.ok) throw new Error(`R2 upload failed: ${uploadRes.status}`)
 
         return { r2StorageKey: s3Key, file_url: '' }
     }
 
-    // ── Submit ────────────────────────────────────────────────────────────
-    const handleSubmit = async () => {
-        setError(null)
-        setSuccess(null)
+    // ── Main submit handler ───────────────────────────────────────────────
+    const handleCreate = async () => {
+        const validationError = validate()
+        if (validationError) { setAlertMessage(validationError); return }
 
-        // ── Validation ────────────────────────────────────────────────────
-        if (!subjectId) {
-            setError('Please select a subject.')
-            return
-        }
+        setAlertMessage(null)
 
-        if (resolvedSemesters.length === 0) {
-            setError('This subject is not assigned to any active semester.')
-            return
-        }
+        // Initialise progress state
+        setFileProgress(
+            fileEntries.map((e) => ({
+                name: e.file!.name,
+                status: 'pending',
+                percent: 0,
+            }))
+        )
+        setPhase('uploading')
 
-        if (resolvedSemesters.length > 1 && !semesterId) {
-            setError('Please select a semester.')
-            return
-        }
-
-        if (mode === 'new' && !displayName.trim()) {
-            setError('Please enter a display name for the new set.')
-            return
-        }
-
-        if (mode === 'existing' && !existingSetId) {
-            setError('Please select an existing set.')
-            return
-        }
-
-        const invalid = fileEntries.some((e) => !e.title || !e.file)
-        if (invalid) {
-            setError('Every entry needs a title and a file.')
-            return
-        }
-
-        // ── Upload files ──────────────────────────────────────────────────
-        setUploading(true)
         try {
-            const uploaded = await Promise.all(
-                fileEntries.map(async (entry, index) => {
-                    const { r2StorageKey, file_url } = await uploadToR2(entry.file!, index)
-                    return {
-                        title: entry.title,
-                        chapter: entry.chapter,
-                        file_type: fileType,
-                        r2StorageKey,
-                        file_url,
-                    }
+            // Upload files sequentially (avoids hammering R2 with concurrent requests)
+            const uploaded: Array<{
+                title: string
+                chapter: string
+                file_type: string
+                content_type: string
+                r2StorageKey: string
+                file_url: string
+            }> = []
+
+            for (let i = 0; i < fileEntries.length; i++) {
+                const entry = fileEntries[i]
+                const { r2StorageKey, file_url } = await uploadOneFile(entry.file!, i)
+                uploaded.push({
+                    title: entry.title.trim(),
+                    chapter: entry.chapter.trim(),
+                    file_type: fileType,
+                    content_type: contentType,
+                    r2StorageKey,
+                    file_url,
                 })
-            )
-
-            // ── POST to notes API ─────────────────────────────────────────
-            const payload: Record<string, any> = {
-                subjectId,
-                content_type: contentType,
-                notes: uploaded,
             }
 
-            // Single semester — auto-set
-            if (resolvedSemesters.length === 1) {
-                payload.semesterId = resolvedSemesters[0]._id
-            } else {
-                payload.semesterId = semesterId
-            }
+            // Save to DB
+            setPhase('saving')
 
-            if (mode === 'existing') {
-                payload.notes_set_id = existingSetId
-            } else {
-                payload.display_name = displayName.trim()
-            }
-
-            const res = await fetch('/api/admin/notes', {
+            const res = await fetch('/api/admin/notes-sets', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
+                body: JSON.stringify({
+                    subject_id: subjectId,
+                    display_name: displayName.trim(),
+                    notes: uploaded,
+                }),
             })
 
             const result = await res.json()
             if (!res.ok || !result.success) {
-                setError(result.error || 'Upload failed')
+                setAlertMessage(result.error || 'Failed to save notes set. All files uploaded — please retry.')
+                setPhase('error')
                 return
             }
 
-            setSuccess(`${uploaded.length} note(s) uploaded successfully.`)
-            // Auto-close after a brief delay
-            setTimeout(() => {
-                onUploaded()
-                onClose()
-            }, 1200)
-        } catch (err) {
-            setError('Upload failed — please try again.')
-        } finally {
-            setUploading(false)
+            setPhase('done')
+            setTimeout(() => { onUploaded(); onClose() }, 1200)
+        } catch (err: any) {
+            setAlertMessage(err?.message ?? 'An unexpected error occurred.')
+            setPhase('error')
         }
     }
 
-    const allFilesSelected = fileEntries.every((e) => e.file !== null)
+    const isUploading = phase === 'uploading' || phase === 'saving'
+    const isDone = phase === 'done'
+    const allFilesHaveFile = fileEntries.every((e) => e.file !== null)
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
             <div
-                className="relative flex max-h-[90vh] w-full max-w-2xl flex-col rounded-lg border border-border bg-card shadow-lg"
+                className="relative flex max-h-[90vh] w-full max-w-2xl flex-col rounded-lg border border-border bg-card shadow-xl"
                 onClick={(e) => e.stopPropagation()}
             >
+                {/* ── Top alert banner (errors / info — always visible) ──── */}
+                {alertMessage && (
+                    <div className="flex items-start gap-3 rounded-t-lg border-b border-destructive/30 bg-destructive/10 px-5 py-3">
+                        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
+                        <p className="text-sm text-destructive">{alertMessage}</p>
+                        <button
+                            type="button"
+                            onClick={() => setAlertMessage(null)}
+                            className="ml-auto shrink-0 text-destructive/60 hover:text-destructive"
+                        >
+                            <X className="size-3.5" />
+                        </button>
+                    </div>
+                )}
+
                 {/* ── Header ──────────────────────────────────────────────── */}
                 <div className="flex items-center justify-between border-b border-border px-6 py-4">
                     <div>
                         <h2 className="text-base font-semibold tracking-tight text-foreground">
-                            Upload Notes
+                            Create Notes Set
                         </h2>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                            Upload one or multiple files as a notes set
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                            Upload a collection of notes for a subject
                         </p>
                     </div>
                     <button
                         type="button"
                         onClick={onClose}
-                        className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors duration-75 hover:bg-muted hover:text-foreground"
+                        disabled={isUploading}
+                        className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors duration-75 hover:bg-muted hover:text-foreground disabled:opacity-40"
                         aria-label="Close"
                     >
                         <X className="size-4" />
@@ -319,147 +303,90 @@ export default function UploadModal({ onClose, onUploaded }: UploadModalProps) {
                 </div>
 
                 {/* ── Body ────────────────────────────────────────────────── */}
-                <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-                    {/* Subject */}
-                    <label className={labelClass}>
+                <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+
+                    {/* ── Subject — searchable ─────────────────────────────── */}
+                    <div className={labelClass}>
                         <span className="font-medium">
                             Subject <span className="text-destructive">*</span>
                         </span>
-                        <select
-                            value={subjectId}
-                            onChange={(e) => {
-                                setSubjectId(e.target.value)
-                                setExistingSetId('')
-                            }}
+                        <div className="relative">
+                            <input
+                                type="text"
+                                placeholder="Search by subject name or code…"
+                                value={
+                                    dropdownOpen
+                                        ? subjectSearch
+                                        : selectedSubject
+                                        ? `${selectedSubject.admin_name} (${selectedSubject.display_name})`
+                                        : ''
+                                }
+                                onFocus={() => {
+                                    setDropdownOpen(true)
+                                    if (selectedSubject) setSubjectSearch('')
+                                }}
+                                onBlur={() => setTimeout(() => setDropdownOpen(false), 150)}
+                                onChange={(e) => {
+                                    setSubjectSearch(e.target.value)
+                                    setSubjectId('')
+                                }}
+                                disabled={isUploading}
+                                className={inputClass}
+                            />
+                            {dropdownOpen && (
+                                <ul className="absolute top-full left-0 right-0 z-50 mt-1 max-h-52 overflow-y-auto rounded-md border border-border bg-card py-1 shadow-lg">
+                                    {filteredSubjects.length === 0 ? (
+                                        <li className="px-3 py-2 text-sm text-muted-foreground">
+                                            No subjects found
+                                        </li>
+                                    ) : (
+                                        filteredSubjects.map((s) => (
+                                            <li
+                                                key={s._id}
+                                                onMouseDown={() => handleSelectSubject(s._id)}
+                                                className={`flex items-center gap-2 cursor-pointer px-3 py-2 text-sm transition-colors duration-75 ${
+                                                    s._id === subjectId
+                                                        ? 'border-l-2 border-l-primary bg-primary/10 font-medium text-primary'
+                                                        : 'hover:bg-muted/60 text-foreground'
+                                                }`}
+                                            >
+                                                <span className="font-medium">{s.admin_name}</span>
+                                                {s.display_name && (
+                                                    <span className="truncate text-muted-foreground">
+                                                        ({s.display_name})
+                                                    </span>
+                                                )}
+                                            </li>
+                                        ))
+                                    )}
+                                </ul>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* ── Set display name ─────────────────────────────────── */}
+                    <label className={labelClass}>
+                        <span className="font-medium">
+                            Set Name <span className="text-destructive">*</span>
+                        </span>
+                        <input
+                            type="text"
+                            value={displayName}
+                            onChange={(e) => setDisplayName(e.target.value)}
+                            placeholder="e.g. Unit 3 — Search Algorithms"
+                            disabled={isUploading}
                             className={inputClass}
-                        >
-                            <option value="">Select a subject</option>
-                            {subjects.map((s) => (
-                                <option key={s._id} value={s._id}>
-                                    {s.admin_name} ({s.display_name})
-                                </option>
-                            ))}
-                        </select>
+                        />
                     </label>
 
-                    {/* Semester — conditional */}
-                    {subjectId && resolvingSemester && (
-                        <div className="text-xs text-muted-foreground py-1">
-                            Loading semester info...
-                        </div>
-                    )}
-
-                    {subjectId && !resolvingSemester && resolvedSemesters.length > 1 && (
-                        <label className={labelClass}>
-                            <span className="font-medium">
-                                Semester <span className="text-destructive">*</span>
-                            </span>
-                            <select
-                                value={semesterId}
-                                onChange={(e) => setSemesterId(e.target.value)}
-                                className={inputClass}
-                            >
-                                <option value="">Select a semester</option>
-                                {resolvedSemesters.map((s) => (
-                                    <option key={s._id} value={s._id}>
-                                        {s.branch} Sem {s.semester_number} ({s.school})
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
-                    )}
-
-                    {semesterError && (
-                        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                            {semesterError}
-                        </div>
-                    )}
-
-                    {/* Subject has no semesters — disable submit */}
-                    {subjectId && !resolvingSemester && resolvedSemesters.length === 0 && semesterError && (
-                        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                            {semesterError}
-                        </div>
-                    )}
-
-                    {/* Group mode toggle — only when subject has valid semesters */}
-                    {subjectId && resolvedSemesters.length > 0 && !resolvingSemester && (
-                        <div className="space-y-3">
-                            <div className="flex gap-3">
-                                <button
-                                    type="button"
-                                    onClick={() => setMode('new')}
-                                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-75 ${
-                                        mode === 'new'
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                                    }`}
-                                >
-                                    Create new set
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setMode('existing')}
-                                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-75 ${
-                                        mode === 'existing'
-                                            ? 'bg-primary text-primary-foreground'
-                                            : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                                    }`}
-                                >
-                                    Add to existing set
-                                </button>
-                            </div>
-
-                            {mode === 'new' && (
-                                <label className={labelClass}>
-                                    <span className="font-medium">
-                                        Set Display Name <span className="text-destructive">*</span>
-                                    </span>
-                                    <input
-                                        type="text"
-                                        value={displayName}
-                                        onChange={(e) => setDisplayName(e.target.value)}
-                                        placeholder="e.g. Unit 3 — Search Algorithms"
-                                        className={inputClass}
-                                    />
-                                </label>
-                            )}
-
-                            {mode === 'existing' && (
-                                <label className={labelClass}>
-                                    <span className="font-medium">
-                                        Existing Set <span className="text-destructive">*</span>
-                                    </span>
-                                    {filteredSets.length === 0 ? (
-                                        <div className="text-xs text-muted-foreground py-1">
-                                            No existing sets for this subject. Create a new set instead.
-                                        </div>
-                                    ) : (
-                                        <select
-                                            value={existingSetId}
-                                            onChange={(e) => setExistingSetId(e.target.value)}
-                                            className={inputClass}
-                                        >
-                                            <option value="">Select a set</option>
-                                            {filteredSets.map((s) => (
-                                                <option key={s.id} value={s.id}>
-                                                    {s.display_name} ({s.note_count} notes)
-                                                </option>
-                                            ))}
-                                        </select>
-                                    )}
-                                </label>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Content type + file type */}
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {/* ── Content type + file type ─────────────────────────── */}
+                    <div className="grid grid-cols-2 gap-4">
                         <label className={labelClass}>
                             <span className="font-medium">Content Type</span>
                             <select
                                 value={contentType}
                                 onChange={(e) => setContentType(e.target.value)}
+                                disabled={isUploading}
                                 className={inputClass}
                             >
                                 <option value="teacher-material">Teacher Material</option>
@@ -467,12 +394,12 @@ export default function UploadModal({ onClose, onUploaded }: UploadModalProps) {
                                 <option value="student-typed">Student Typed</option>
                             </select>
                         </label>
-
                         <label className={labelClass}>
                             <span className="font-medium">File Type</span>
                             <select
                                 value={fileType}
                                 onChange={(e) => setFileType(e.target.value)}
+                                disabled={isUploading}
                                 className={inputClass}
                             >
                                 <option value="pdf">PDF</option>
@@ -482,24 +409,27 @@ export default function UploadModal({ onClose, onUploaded }: UploadModalProps) {
                         </label>
                     </div>
 
-                    {/* File entries */}
+                    {/* ── File entries ─────────────────────────────────────── */}
                     <div className="space-y-3">
                         <div className="flex items-center justify-between">
                             <span className="text-sm font-medium text-foreground">
-                                Files ({fileEntries.length})
+                                Files <span className="text-destructive">*</span>
                             </span>
-                            <button
-                                type="button"
-                                onClick={addFileEntry}
-                                className="text-xs text-primary hover:underline"
-                            >
-                                + Add another file
-                            </button>
+                            {!isUploading && (
+                                <button
+                                    type="button"
+                                    onClick={addEntry}
+                                    className="text-xs text-primary hover:underline"
+                                >
+                                    + Add file
+                                </button>
+                            )}
                         </div>
 
-                        {!allFilesSelected && (
+                        {/* Bulk drop zone — shown when no files picked yet */}
+                        {!allFilesHaveFile && !isUploading && (
                             <div className="rounded-md border border-dashed border-border bg-muted/20 p-4">
-                                <label className="cursor-pointer flex flex-col items-center gap-1 py-2">
+                                <label className="flex cursor-pointer flex-col items-center gap-1 py-2">
                                     <span className="text-sm text-primary hover:underline">
                                         Click to select one or more files
                                     </span>
@@ -512,7 +442,7 @@ export default function UploadModal({ onClose, onUploaded }: UploadModalProps) {
                                         multiple
                                         className="hidden"
                                         onChange={(e) => {
-                                            if (e.target.files?.length) handleMultipleFiles(e.target.files)
+                                            if (e.target.files?.length) handleMultiDrop(e.target.files)
                                         }}
                                     />
                                 </label>
@@ -522,16 +452,21 @@ export default function UploadModal({ onClose, onUploaded }: UploadModalProps) {
                         {fileEntries.map((entry, index) => (
                             <div
                                 key={index}
-                                className="rounded-md border border-border bg-muted/30 p-3 space-y-3"
+                                className="rounded-md border border-border bg-muted/20 p-3 space-y-2"
                             >
                                 <div className="flex items-center justify-between">
                                     <span className="text-xs font-medium text-muted-foreground">
                                         File {index + 1}
+                                        {entry.file && (
+                                            <span className="ml-2 text-muted-foreground/70">
+                                                — {(entry.file.size / 1024 / 1024).toFixed(1)} MB
+                                            </span>
+                                        )}
                                     </span>
-                                    {fileEntries.length > 1 && (
+                                    {fileEntries.length > 1 && !isUploading && (
                                         <button
                                             type="button"
-                                            onClick={() => removeFileEntry(index)}
+                                            onClick={() => removeEntry(index)}
                                             className="text-xs text-destructive hover:underline"
                                         >
                                             Remove
@@ -539,118 +474,132 @@ export default function UploadModal({ onClose, onUploaded }: UploadModalProps) {
                                     )}
                                 </div>
 
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                <div className="grid grid-cols-2 gap-2">
                                     <label className={labelClass}>
-                                        <span className="font-medium">
-                                            Title <span className="text-destructive">*</span>
-                                        </span>
+                                        <span className="font-medium text-xs">Title <span className="text-destructive">*</span></span>
                                         <input
                                             type="text"
                                             value={entry.title}
-                                            onChange={(e) => updateEntry(index, 'title', e.target.value)}
+                                            onChange={(e) => updateEntry(index, { title: e.target.value })}
                                             placeholder="e.g. Unit 3 Notes"
+                                            disabled={isUploading}
                                             className={inputClass}
                                         />
                                     </label>
-
                                     <label className={labelClass}>
-                                        <span className="font-medium">Chapter / Unit</span>
+                                        <span className="font-medium text-xs">Chapter / Unit</span>
                                         <input
                                             type="text"
                                             value={entry.chapter}
-                                            onChange={(e) => updateEntry(index, 'chapter', e.target.value)}
-                                            placeholder="e.g. Unit 3 — Search Algorithms"
+                                            onChange={(e) => updateEntry(index, { chapter: e.target.value })}
+                                            placeholder="e.g. Unit 3"
+                                            disabled={isUploading}
                                             className={inputClass}
                                         />
                                     </label>
                                 </div>
 
-                                <div className={labelClass}>
-                                    <span className="font-medium">
-                                        File <span className="text-destructive">*</span>
-                                    </span>
-                                    {entry.file ? (
-                                        <div className="flex items-center justify-between rounded-md border border-border bg-background px-3 py-2 text-sm">
-                                            <span className="truncate text-green-500">
-                                                ✓ {entry.file.name}
-                                            </span>
+                                {/* File picker */}
+                                {entry.file ? (
+                                    <div className="flex items-center justify-between rounded-md border border-border bg-background px-3 py-2 text-sm">
+                                        <span className="truncate text-green-600 dark:text-green-400">
+                                            ✓ {entry.file.name}
+                                        </span>
+                                        {!isUploading && (
                                             <button
                                                 type="button"
-                                                onClick={() =>
-                                                    setFileEntries((prev) =>
-                                                        prev.map((e, i) =>
-                                                            i === index ? { ...e, file: null } : e
-                                                        )
-                                                    )
-                                                }
-                                                className="ml-2 text-xs text-destructive hover:underline shrink-0"
+                                                onClick={() => updateEntry(index, { file: null })}
+                                                className="ml-2 shrink-0 text-xs text-destructive hover:underline"
                                             >
                                                 Clear
                                             </button>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <input
+                                        type="file"
+                                        accept=".pdf,.ppt,.pptx"
+                                        disabled={isUploading}
+                                        onChange={(e) => {
+                                            const f = e.target.files?.[0] ?? null
+                                            if (f) {
+                                                updateEntry(index, {
+                                                    file: f,
+                                                    title: entry.title || f.name.replace(/\.[^/.]+$/, ''),
+                                                })
+                                            }
+                                        }}
+                                        className={inputClass}
+                                    />
+                                )}
+
+                                {/* Per-file upload progress bar */}
+                                {phase !== 'idle' && fileProgress[index] && (
+                                    <div className="space-y-1">
+                                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                            <div
+                                                className={`h-full rounded-full transition-all duration-150 ${
+                                                    fileProgress[index].status === 'error'
+                                                        ? 'bg-destructive'
+                                                        : fileProgress[index].status === 'done'
+                                                        ? 'bg-green-500'
+                                                        : 'bg-primary'
+                                                }`}
+                                                style={{ width: `${fileProgress[index].percent}%` }}
+                                            />
                                         </div>
-                                    ) : (
-                                        <input
-                                            type="file"
-                                            accept=".pdf,.ppt,.pptx"
-                                            onChange={(e) => {
-                                                const file = e.target.files?.[0] ?? null
-                                                if (file) {
-                                                    const nameWithoutExt = file.name.replace(/\.[^/.]+$/, '')
-                                                    setFileEntries((prev) =>
-                                                        prev.map((entry, i) =>
-                                                            i === index
-                                                                ? {
-                                                                      ...entry,
-                                                                      file,
-                                                                      title: entry.title || nameWithoutExt,
-                                                                  }
-                                                                : entry
-                                                        )
-                                                    )
-                                                }
-                                            }}
-                                            className={inputClass}
-                                        />
-                                    )}
-                                </div>
+                                        <p className="text-[10px] text-muted-foreground">
+                                            {fileProgress[index].status === 'pending' && 'Waiting…'}
+                                            {fileProgress[index].status === 'uploading' && `Uploading… ${fileProgress[index].percent}%`}
+                                            {fileProgress[index].status === 'done' && '✓ Uploaded'}
+                                            {fileProgress[index].status === 'error' && '✗ Upload failed'}
+                                        </p>
+                                    </div>
+                                )}
                             </div>
                         ))}
                     </div>
 
-                    {/* Error / success */}
-                    {error && (
-                        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                            {error}
+                    {/* ── Saving indicator ─────────────────────────────────── */}
+                    {phase === 'saving' && (
+                        <div className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-4 py-3 text-sm text-foreground">
+                            <Loader2 className="size-4 animate-spin text-primary" />
+                            Saving notes set to database…
                         </div>
                     )}
-                    {success && (
-                        <div className="rounded-md border border-green-500/30 bg-green-500/5 p-3 text-sm text-green-600">
-                            {success}
+
+                    {/* ── Done indicator ───────────────────────────────────── */}
+                    {phase === 'done' && (
+                        <div className="flex items-center gap-2 rounded-md border border-green-500/30 bg-green-500/10 px-4 py-3 text-sm text-green-700 dark:text-green-400">
+                            <CheckCircle2 className="size-4 shrink-0" />
+                            Notes set created successfully!
                         </div>
                     )}
                 </div>
 
                 {/* ── Footer ──────────────────────────────────────────────── */}
-                <div className="border-t border-border px-6 py-4 flex justify-end gap-2">
-                    <Button type="button" variant="outline" onClick={onClose} disabled={uploading}>
+                <div className="border-t border-border px-6 py-4 flex items-center justify-end gap-3">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        onClick={onClose}
+                        disabled={isUploading}
+                    >
                         Cancel
                     </Button>
                     <Button
                         type="button"
-                        onClick={handleSubmit}
-                        disabled={
-                            uploading ||
-                            !subjectId ||
-                            (resolvedSemesters.length > 1 && !semesterId) ||
-                            resolvedSemesters.length === 0 ||
-                            (mode === 'new' && !displayName.trim()) ||
-                            (mode === 'existing' && !existingSetId) ||
-                            fileEntries.some((e) => !e.title || !e.file)
-                        }
+                        onClick={handleCreate}
+                        disabled={isUploading || isDone}
+                        className="min-w-[160px]"
                     >
-                        {uploading
-                            ? 'Uploading...'
-                            : `Upload ${fileEntries.length > 1 ? `${fileEntries.length} files` : 'note'}`}
+                        {phase === 'idle' || phase === 'error'
+                            ? 'Create Notes Set'
+                            : phase === 'uploading'
+                            ? 'Uploading files…'
+                            : phase === 'saving'
+                            ? 'Saving…'
+                            : 'Done!'}
                     </Button>
                 </div>
             </div>

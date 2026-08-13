@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
+import { Trash2 } from 'lucide-react'
 
 export interface NotesSetItem {
     id: string
@@ -16,8 +17,10 @@ export interface NotesSetItem {
 interface NoteTableProps {
     sets: NotesSetItem[]
     onEdit: (set: NotesSetItem) => void
+    onDelete: (set: NotesSetItem) => void
     onSetRenamed?: (setId: string) => void
     loading?: boolean
+    deletingId?: string
 }
 
 // ── Inline rename input ──────────────────────────────────────────────────────
@@ -68,7 +71,7 @@ function RenameInput({
 
 // ── Component ────────────────────────────────────────────────────────────────
 
-export function NoteTable({ sets, onEdit, onSetRenamed, loading }: NoteTableProps) {
+export function NoteTable({ sets, onEdit, onDelete, onSetRenamed, loading, deletingId }: NoteTableProps) {
     const [renamingId, setRenamingId] = useState<string | null>(null)
 
     const handleRename = async (setId: string, newName: string) => {
@@ -113,6 +116,7 @@ export function NoteTable({ sets, onEdit, onSetRenamed, loading }: NoteTableProp
                             <th className="px-4 py-3 text-left font-medium text-muted-foreground">Notes</th>
                             <th className="px-4 py-3 text-left font-medium text-muted-foreground">Updated</th>
                             <th className="px-4 py-3 text-left font-medium text-muted-foreground">Actions</th>
+                            <th className="px-4 py-3"></th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
@@ -180,6 +184,19 @@ export function NoteTable({ sets, onEdit, onSetRenamed, loading }: NoteTableProp
                                     >
                                         Edit
                                     </Button>
+                                </td>
+                                <td className="px-4 py-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => onDelete(set)}
+                                        disabled={deletingId === set.id}
+                                        title="Delete this notes set"
+                                        className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors duration-75 hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+                                    >
+                                        {deletingId === set.id
+                                            ? <span className="text-[10px]">…</span>
+                                            : <Trash2 className="size-3.5" />}
+                                    </button>
                                 </td>
                             </tr>
                         ))}

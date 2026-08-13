@@ -20,6 +20,7 @@ export default function AdminNotesPage() {
     const [sets, setSets] = useState<NotesSetItem[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const [deletingSetId, setDeletingSetId] = useState<string | null>(null)
 
     // Modals
     const [uploadOpen, setUploadOpen] = useState(false)
@@ -44,6 +45,24 @@ export default function AdminNotesPage() {
             setLoading(false)
         }
     }, [])
+
+    const handleDelete = async (set: NotesSetItem) => {
+        if (!confirm(`Delete "${set.display_name}" and all ${set.note_count} note(s)? This cannot be undone.`)) return
+        setDeletingSetId(set.id)
+        try {
+            const res = await fetch(`/api/admin/notes-sets/${set.id}`, { method: 'DELETE' })
+            const result = await res.json()
+            if (!result.success) {
+                setError(result.error || 'Failed to delete notes set')
+            } else {
+                await fetchSets()
+            }
+        } catch {
+            setError('Failed to delete notes set')
+        } finally {
+            setDeletingSetId(null)
+        }
+    }
 
     useEffect(() => {
         fetchSets()
@@ -90,8 +109,10 @@ export default function AdminNotesPage() {
                 <NoteTable
                     sets={sets}
                     onEdit={(set) => setEditSetId(set.id)}
+                    onDelete={handleDelete}
                     onSetRenamed={fetchSets}
                     loading={loading}
+                    deletingId={deletingSetId ?? undefined}
                 />
             )}
 
