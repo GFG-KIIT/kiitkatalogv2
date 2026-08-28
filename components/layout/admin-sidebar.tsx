@@ -9,6 +9,7 @@ import {
   BookOpen,
   Users,
   AlignLeft,
+  Sparkles,
 } from "lucide-react"
 import { KLogo } from "@/components/landing/landing-navbar"
 
@@ -27,6 +28,7 @@ const NAV: INavItem[] = [
   { href: "/admin/papers",     label: "Papers",       icon: FileText,       built: true  },
   { href: "/admin/subjects",   label: "Subjects",     icon: AlignLeft,      built: true  },
   { href: "/admin/notes",      label: "Notes",        icon: BookOpen,       built: true  },
+  { href: "/admin/rag",        label: "RAG Management", icon: Sparkles,     built: true  },
   { href: "/admin/users",      label: "Users",        icon: Users,          built: false },
 ]
 

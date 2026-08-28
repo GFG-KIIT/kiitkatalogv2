@@ -1,4 +1,4 @@
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { cacheLife } from 'next/cache';
 
@@ -35,4 +35,19 @@ export async function generateR2ReadUrl(key: string): Promise<string> {
     });
 
     return getSignedUrl(r2Client, command, { expiresIn: parseInt(process.env.R2_READ_URL_TTL || "18000", 10) });
+}
+
+/**
+ * Fetches the ContentLength (bytes) of an R2 object via HEAD, without downloading it.
+ * @param key - The R2 storage key
+ * @returns The object size in bytes, or null if the object has no reported ContentLength
+ */
+export async function getR2ObjectSize(key: string): Promise<number | null> {
+    const command = new HeadObjectCommand({
+        Bucket: process.env.R2_BUCKET_NAME!,
+        Key: key,
+    });
+
+    const result = await r2Client.send(command);
+    return result.ContentLength ?? null;
 }

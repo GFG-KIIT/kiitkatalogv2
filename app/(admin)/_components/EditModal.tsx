@@ -255,6 +255,7 @@ export default function EditModal({ setId, onClose, onSaved }: EditModalProps) {
                         content_type: addContentType as 'teacher-material' | 'student-handwritten' | 'student-typed',
                         r2StorageKey,
                         file_url,
+                        file_size_bytes: entry.file!.size,
                     }
                 })
             )
