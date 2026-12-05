@@ -100,9 +100,3 @@ python create_vector_index.py
 # Run against custom database or collection
 python create_vector_index.py --db production --collection chunks --index-name vector_index
 ```
-
----
-
-## 🔍 Retrieval Server
-
-For documentation on setting up, testing, and running the FastAPI query retrieval and reranking microservice, see `retrieval_server/README.md`
