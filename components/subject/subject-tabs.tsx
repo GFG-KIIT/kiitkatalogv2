@@ -4,46 +4,40 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { cn } from '@/lib/utils'
 
-// ── SubjectTabs ───────────────────────────────────────────────────────────────
-// Tab bar shared across all subject sub-pages (PYQs, Notes, etc.).
-// Client component — needs usePathname() to highlight the active tab.
-
 interface ITab {
     label: string
     href: string
     soon?: boolean
 }
 
-function buildTabs(id: string): ITab[] {
-    return [
+function buildTabs(id: string, aiEnabled: boolean): ITab[] {
+    const tabs: ITab[] = [
         { label: 'Papers', href: `/subject/${id}/papers` },
-        // TODO: Enable this page when all the backend funcionality and Data is ready
-        // { label: 'PYQs',      href: `/subject/${id}`              },
-
         { label: 'Notes', href: `/subject/${id}/notes` },
-        // TODO: Enable this page when all the backend funcionality and Data is ready
-        // { label: 'Chat',      href: `/subject/${id}/chat`       },
-        // TODO: Enable this page when all the backend funcionality and Data is ready
-        // { label: 'Practice',  href: `/subject/${id}/practice`   },
-        // TODO: Enable this page when all the backend funcionality and Data is ready
-        // { label: 'Analytics', href: `/subject/${id}/analytics`  },
     ]
+
+    if (aiEnabled) {
+        tabs.push({ label: 'Chat', href: `/subject/${id}/chat` })
+    }
+
+    return tabs
 }
 
 interface SubjectTabsProps {
     id: string
+    aiEnabled?: boolean
 }
 
-export function SubjectTabs({ id }: SubjectTabsProps) {
+export function SubjectTabs({ id, aiEnabled = false }: SubjectTabsProps) {
     const pathname = usePathname()
-    const tabs = buildTabs(id)
+    const tabs = buildTabs(id, aiEnabled)
 
     return (
         <div className="flex items-center gap-0.5 overflow-x-auto">
             {tabs.map((tab) => {
                 const isActive = tab.href === `/subject/${id}`
-                    ? pathname === tab.href                       // exact match for root tab
-                    : pathname.startsWith(tab.href)               // prefix match for sub-pages
+                    ? pathname === tab.href
+                    : pathname.startsWith(tab.href)
 
                 return (
                     <div key={tab.href} className="relative">

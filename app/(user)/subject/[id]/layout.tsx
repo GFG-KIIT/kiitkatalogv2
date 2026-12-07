@@ -1,11 +1,10 @@
 import { Suspense } from 'react'
+import { connection } from 'next/server'
 import Link from 'next/link'
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { getSubjectMeta } from '@/lib/data/subjects'
+import { isAiEnabled } from '@/lib/feature-flags'
 import { SubjectTabs } from '@/components/subject/subject-tabs'
-
-// Shared header + tab bar for all subject sub-pages (PYQs, Notes, etc.).
-// Next.js 16 Server Component — params is a Promise. It is passed down and awaited inside Suspense boundaries to avoid blocking the route.
 
 interface SubjectLayoutProps {
   params: Promise<{ id: string }>
@@ -16,8 +15,6 @@ async function SubjectHeader({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const meta = await getSubjectMeta(id)
 
-  // Build back URL with school, branch, and cached semester
-  // Cache will be read client-side, so we pass semesterId as a hint
   const backUrl = meta.school && meta.branch && meta.semesterId
     ? `/dashboard?school=${meta.school}&branch=${meta.branch}`
     : '/dashboard'
@@ -64,11 +61,13 @@ function SubjectHeaderSkeleton() {
 }
 
 async function TabsWrapper({ params }: { params: Promise<{ id: string }> }) {
+  await connection()
   const { id } = await params
+  const aiEnabled = isAiEnabled()
   return (
     <div className="border-b border-border bg-background">
       <div className="mx-auto max-w-7xl px-4 sm:px-8">
-        <SubjectTabs id={id} />
+        <SubjectTabs id={id} aiEnabled={aiEnabled} />
       </div>
     </div>
   )
@@ -77,8 +76,6 @@ async function TabsWrapper({ params }: { params: Promise<{ id: string }> }) {
 export default function SubjectLayout({ params, children }: SubjectLayoutProps) {
   return (
     <div className="flex min-h-screen flex-col">
-
-      {/* ── Subject header ───────────────────────────────────────────────── */}
       <Suspense fallback={<SubjectHeaderSkeleton />}>
         <SubjectHeader params={params} />
       </Suspense>
@@ -87,7 +84,6 @@ export default function SubjectLayout({ params, children }: SubjectLayoutProps) 
         <TabsWrapper params={params} />
       </Suspense>
 
-      {/* ── Page content ─────────────────────────────────────────────────── */}
       {children}
     </div>
   )
