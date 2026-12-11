@@ -22,6 +22,7 @@ interface NoteFileInput {
   content_type: 'teacher-material' | 'student-handwritten' | 'student-typed';
   chapter?: string;
   description?: string;
+  file_size_bytes?: number;
 }
 
 interface AddNotesBody {
@@ -118,6 +119,15 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
+      if (
+        n.file_size_bytes !== undefined &&
+        (!Number.isInteger(n.file_size_bytes) || n.file_size_bytes <= 0)
+      ) {
+        return NextResponse.json(
+          { success: false, error: `notes[${i}].file_size_bytes must be a positive integer` },
+          { status: 400 }
+        );
+      }
     }
 
     // ── Verify the NotesSet exists ────────────────────────────────────────────
@@ -139,6 +149,7 @@ export async function POST(request: NextRequest) {
       description: n.description?.trim() ?? '',
       file_url: n.file_url ?? '',
       r2StorageKey: n.r2StorageKey.trim(),
+      file_size_bytes: n.file_size_bytes ?? null,
       drive_file_id: '',
       drive_view_url: '',
       upvote_count: 0,
