@@ -46,9 +46,8 @@ def resolve_download_url(note: Dict[str, Any]) -> str:
     """
     Resolves the accessible download URL for a note:
     1. Direct file_url if HTTP(S)
-    2. Backend /api/r2-read-url endpoint with r2StorageKey
-    3. R2_PUBLIC_URL / R2_CUSTOM_DOMAIN public bucket domain
-    4. Direct Boto3 R2 S3 Presigner (if AWS/R2 keys are present in env)
+    2. R2_PUBLIC_URL / R2_CUSTOM_DOMAIN public bucket domain
+    3. Direct Boto3 R2 S3 Presigner (if AWS/R2 keys are present in env)
     """
     # 1. Check direct file_url if already a full HTTP(S) link
     file_url = note.get("file_url", "").strip() if isinstance(note.get("file_url"), str) else ""
@@ -61,47 +60,14 @@ def resolve_download_url(note: Dict[str, Any]) -> str:
     if not r2_key:
         raise ValueError(f"Note {note.get('_id')} has no valid 'r2StorageKey' or 'file_url'.")
 
-    # 2. Query Backend R2 Presigned URL Endpoint
-    base_url = os.getenv("API_BASE_URL") or os.getenv("BACKEND_URL") or os.getenv("R2_PRESIGNED_ENDPOINT")
-    if base_url:
-        clean_base = base_url.rstrip("/")
-        if not clean_base.endswith("/api/r2-read-url") and "/api/" not in clean_base:
-            endpoint = f"{clean_base}/api/r2-read-url?key={urllib.parse.quote(r2_key)}"
-        elif "?" not in clean_base:
-            endpoint = f"{clean_base}?key={urllib.parse.quote(r2_key)}"
-        else:
-            endpoint = f"{clean_base}&key={urllib.parse.quote(r2_key)}"
-
-        try:
-            req = urllib.request.Request(
-                endpoint,
-                headers={
-                    "User-Agent": "KiitKatalog-Ingestion-VM/2.0",
-                    "Accept": "application/json"
-                }
-            )
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                signed_url = (
-                    data.get("url") or 
-                    data.get("presigned_url") or 
-                    data.get("download_url") or 
-                    data.get("read_url") or
-                    data.get("signedUrl")
-                )
-                if signed_url:
-                    return signed_url
-        except Exception as e:
-            print(f"  [!] Warning: API Presigned endpoint error ({endpoint}): {e}")
-
-    # 3. Direct Public R2 CDN domain fallback
+    # 2. Direct Public R2 CDN domain fallback
     pub_domain = os.getenv("R2_PUBLIC_URL") or os.getenv("R2_CUSTOM_DOMAIN")
     if pub_domain:
         clean_pub = pub_domain.rstrip("/")
         clean_key = r2_key.lstrip("/")
         return f"{clean_pub}/{clean_key}"
 
-    # 4. Direct Boto3 R2 S3 Presigner (if AWS/R2 env vars are present)
+    # 3. Direct Boto3 R2 S3 Presigner (if AWS/R2 env vars are present)
     r2_account_id = os.getenv("R2_ACCOUNT_ID")
     r2_access_key = os.getenv("R2_ACCESS_KEY_ID")
     r2_secret_key = os.getenv("R2_SECRET_ACCESS_KEY")
@@ -562,6 +528,13 @@ class IngestionEngine:
 
         temp_pdf = None
         try:
+            # Mark note as processing (no upsert to avoid creating junk docs if deleted mid-run)
+            self.db.notes.update_one(
+                {"_id": note_id},
+                {"$set": {"rag_processing_status": "processing"}},
+                upsert=False
+            )
+
             # 1. Resolve Accessible PDF Download URL
             download_url = resolve_download_url(note)
             print(f"  [*] Downloading PDF from: {download_url[:75]}...")
@@ -581,6 +554,11 @@ class IngestionEngine:
 
             if not raw_chunks:
                 print(f"  [!] Warning: No chunks generated for Note '{title}'.")
+                self.db.notes.update_one(
+                    {"_id": note_id},
+                    {"$set": {"rag_processing_status": "done"}},
+                    upsert=False
+                )
                 return True
 
             # 4. Prepare Embeddings Target Texts (Decoupled Semantic Text vs Raw Content)
@@ -662,10 +640,10 @@ class IngestionEngine:
                 {"_id": note_id},
                 {
                     "$set": {
-                        "rag_processing_status": "completed"
+                        "rag_processing_status": "done"
                     }
                 },
-                upsert=True
+                upsert=False
             )
 
             print(f"  [✓] SUCCESS: Stored {len(chunk_docs)} embedded chunks into '{self.db.name}.chunks'.")
@@ -680,7 +658,7 @@ class IngestionEngine:
                         "rag_processing_status": "failed"
                     }
                 },
-                upsert=True
+                upsert=False
             )
             return False
 
@@ -692,15 +670,12 @@ class IngestionEngine:
                     pass
 
     def run(self, limit: int = 3, note_id: Optional[str] = None):
-        """Fetches up to `limit` notes and processes them."""
+        """Fetches up to `limit` pending notes and processes them."""
         if note_id:
             query = {"_id": ObjectId(note_id)}
         else:
             query = {
-                "$or": [
-                    {"rag_processing_status": {"$in": ["pending", "failed"]}},
-                    {"rag_processing_status": {"$exists": False}}
-                ],
+                "rag_processing_status": "pending",
                 "is_active": True
             }
 
@@ -728,10 +703,7 @@ class IngestionEngine:
     def run_all(self, batch_size: int = 10):
         """Loops through ALL pending notes in the database until complete."""
         base_query = {
-            "$or": [
-                {"rag_processing_status": {"$in": ["pending", "failed"]}},
-                {"rag_processing_status": {"$exists": False}}
-            ],
+            "rag_processing_status": "pending",
             "is_active": True
         }
         initial_total = self.db.notes.count_documents(base_query)
