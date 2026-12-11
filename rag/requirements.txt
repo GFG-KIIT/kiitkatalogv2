@@ -1,0 +1,16 @@
+# Core Database & Environment
+pymongo>=4.6.0
+python-dotenv>=1.0.0
+certifi>=2024.0.0
+
+# Cloudflare R2 / S3 Client
+boto3>=1.34.0
+botocore>=1.34.0
+
+# LlamaCloud PDF Parser
+llama-cloud>=0.1.0
+
+# Embeddings (Nomic v1.5)
+sentence-transformers>=2.7.0
+torch>=2.1.0
+einops
