@@ -213,6 +213,7 @@ export default function UploadModal({ onClose, onUploaded }: UploadModalProps) {
                 content_type: string
                 r2StorageKey: string
                 file_url: string
+                file_size_bytes: number
             }> = []
 
             for (let i = 0; i < fileEntries.length; i++) {
@@ -225,6 +226,7 @@ export default function UploadModal({ onClose, onUploaded }: UploadModalProps) {
                     content_type: contentType,
                     r2StorageKey,
                     file_url,
+                    file_size_bytes: entry.file!.size,
                 })
             }
 
