@@ -6,6 +6,23 @@ function assertBrowser() {
   }
 }
 
+// Storage is namespaced per signed-in user so accounts sharing a browser
+// never see each other's chats. No scope set = nothing is read or written.
+let scope = "";
+
+export function setStorageScope(userKey: string): void {
+  scope = userKey;
+  try {
+    // Drop pre-namespacing data: its owner is unknown.
+    window.localStorage.removeItem(CONFIG.SESSIONS_STORAGE_KEY);
+    window.localStorage.removeItem(CONFIG.ACTIVE_SESSION_STORAGE_KEY);
+  } catch {
+    /* storage blocked */
+  }
+}
+
+const scopedKey = (base: string) => `${base}:${scope}`;
+
 function isValidSession(value: unknown): value is ChatSession {
   if (!value || typeof value !== "object") return false;
   const s = value as Partial<ChatSession>;
@@ -38,8 +55,9 @@ function isValidSession(value: unknown): value is ChatSession {
 
 function readAllSessions(): ChatSession[] {
   assertBrowser();
+  if (!scope) return [];
   try {
-    const raw = window.localStorage.getItem(CONFIG.SESSIONS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(scopedKey(CONFIG.SESSIONS_STORAGE_KEY));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter(isValidSession) : [];
@@ -50,12 +68,13 @@ function readAllSessions(): ChatSession[] {
 
 function writeAllSessions(sessions: ChatSession[]): void {
   assertBrowser();
+  if (!scope) return;
   const trimmed = [...sessions]
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, CONFIG.MAX_STORED_CHATS);
   try {
     window.localStorage.setItem(
-      CONFIG.SESSIONS_STORAGE_KEY,
+      scopedKey(CONFIG.SESSIONS_STORAGE_KEY),
       JSON.stringify(trimmed)
     );
   } catch {
@@ -65,7 +84,7 @@ function writeAllSessions(sessions: ChatSession[]): void {
         .slice(0, Math.ceil(trimmed.length / 2));
       try {
         window.localStorage.setItem(
-          CONFIG.SESSIONS_STORAGE_KEY,
+          scopedKey(CONFIG.SESSIONS_STORAGE_KEY),
           JSON.stringify(half)
         );
       } catch {
@@ -140,12 +159,26 @@ export function appendMessage(
 
 export function setActiveSessionId(sessionId: string): void {
   assertBrowser();
-  window.localStorage.setItem(CONFIG.ACTIVE_SESSION_STORAGE_KEY, sessionId);
+  if (!scope) return;
+  try {
+    window.localStorage.setItem(
+      scopedKey(CONFIG.ACTIVE_SESSION_STORAGE_KEY),
+      sessionId
+    );
+  } catch {
+    /* quota or blocked storage: keep the in-memory session */
+  }
 }
 
 export function getActiveSessionId(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(CONFIG.ACTIVE_SESSION_STORAGE_KEY);
+  if (typeof window === "undefined" || !scope) return null;
+  try {
+    return window.localStorage.getItem(
+      scopedKey(CONFIG.ACTIVE_SESSION_STORAGE_KEY)
+    );
+  } catch {
+    return null;
+  }
 }
 
 export function getSlidingWindow(session: ChatSession): ChatMessage[] {
@@ -174,9 +207,13 @@ export function detectSubjectSwitch(
 
 export function clearAllData(): void {
   assertBrowser();
-  window.localStorage.removeItem(CONFIG.SESSIONS_STORAGE_KEY);
-  window.localStorage.removeItem(CONFIG.ACTIVE_SESSION_STORAGE_KEY);
-  window.localStorage.removeItem("kk_groq_api_key");
+  try {
+    window.localStorage.removeItem(scopedKey(CONFIG.SESSIONS_STORAGE_KEY));
+    window.localStorage.removeItem(scopedKey(CONFIG.ACTIVE_SESSION_STORAGE_KEY));
+    window.localStorage.removeItem("kk_groq_api_key");
+  } catch {
+    /* storage blocked */
+  }
 }
 
 export function markSubjectBoundary(

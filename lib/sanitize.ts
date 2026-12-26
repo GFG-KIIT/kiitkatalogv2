@@ -56,6 +56,24 @@ export function sanitizeHtml(dirty: string): string {
 }
 
 /**
+ * Sanitizes rendered Mermaid SVG. Unlike sanitizeHtml(), this keeps <style>
+ * and `id`: Mermaid needs them for theme colours and arrowheads.
+ * External CSS loads (@import, non-local url()) are stripped.
+ */
+export function sanitizeSvg(dirty: string): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  ensureHooks();
+  return DOMPurify.sanitize(dirty, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+    FORBID_TAGS: ["foreignObject", "image"],
+  })
+    .replace(/@import[^;}<]*;?/gi, "")
+    .replace(/url\(\s*(?!["']?#)[^)]*\)/gi, "none");
+}
+
+/**
  * Validates URLs rendered directly by react-markdown (`a` override).
  * Blocks control-character obfuscation, protocol-relative `//` URLs,
  * and dangerous schemes (`javascript:`, `data:`, `vbscript:`).

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { useTheme } from "next-themes";
-import { sanitizeHtml } from "@/lib/sanitize";
+import { sanitizeSvg } from "@/lib/sanitize";
 
 interface MermaidBlockProps {
   code: string;
@@ -24,11 +24,25 @@ export function MermaidBlock({ code }: MermaidBlockProps) {
     import("mermaid")
       .then(async (mod) => {
         const mermaid = mod.default;
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: resolvedTheme === "dark" ? "dark" : "neutral",
+          securityLevel: "strict",
+          maxTextSize: 50000,
+          // Dropped from Mermaid 13's types; spread so it is still passed.
+          ...({ htmlLabels: false } as object),
+          // Keys that a %%{init}%% directive in model output must not override.
+          secure: [
+            "secure", "securityLevel", "startOnLoad", "maxTextSize",
+            "maxEdges", "suppressErrorRendering", "htmlLabels",
+            "themeCSS", "fontFamily",
+          ],
+        });
         const { svg: rendered } = await mermaid.render(diagramId, code);
         if (!cancelled)
           {
            setRenderError(false);
-           setSvg(sanitizeHtml(rendered));
+           setSvg(sanitizeSvg(rendered));
           }
       })
       .catch(() => {
@@ -54,7 +68,7 @@ export function MermaidBlock({ code }: MermaidBlockProps) {
       </div>
     );
   }
-  // Safe: `svg` has passed through mermaid securityLevel="strict" and DOMPurify.
+  // Safe: `svg` has passed through mermaid securityLevel="strict" and sanitizeSvg().
   return (
     <div
       className="my-2 overflow-x-auto rounded-md border border-border bg-background/60 p-3"

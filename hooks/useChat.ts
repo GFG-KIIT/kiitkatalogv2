@@ -16,6 +16,7 @@ import {
   getSession,
   getSlidingWindow,
   markSubjectBoundary,
+  setStorageScope,
 } from "@/lib/storageManager";
 import { CONFIG, type ChatMessage, type ChatSession } from "@/lib/types/chat";
 
@@ -24,6 +25,8 @@ export type ChatStatus = "idle" | "streaming";
 export interface UseChatOptions {
   subjectId?: string;
   subjectName: string;
+  /** Opaque per-user key that namespaces chat history in localStorage. */
+  userKey: string;
 }
 
 export interface UseChatResult {
@@ -87,7 +90,7 @@ function restoreSession(
     return scoped
       ? {
           session: scoped,
-          subject: scoped.subject || fallbackSubject,
+          subject: fallbackSubject,
           subjectId: scoped.subjectId ?? fallbackSubjectId,
         }
       : {
@@ -107,17 +110,11 @@ function restoreSession(
       };
 }
 
-export function useChat(
-  optionsOrSubject: string | UseChatOptions
-): UseChatResult {
-  const initialSubject =
-    typeof optionsOrSubject === "string"
-      ? optionsOrSubject
-      : optionsOrSubject.subjectName;
-  const initialSubjectId =
-    typeof optionsOrSubject === "string"
-      ? undefined
-      : optionsOrSubject.subjectId;
+export function useChat({
+  subjectName: initialSubject,
+  subjectId: initialSubjectId,
+  userKey,
+}: UseChatOptions): UseChatResult {
 
   const [session, setSession] = useState<ChatSession | null>(null);
   const [subject, setSubject] = useState(initialSubject);
@@ -134,11 +131,24 @@ export function useChat(
   const abortRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef(false);
 
+  // The display name arrives after the first render. Track it separately so
+  // that its arrival never reloads history (which would undo private mode).
+  const initialSubjectRef = useRef(initialSubject);
+  useEffect(() => {
+    initialSubjectRef.current = initialSubject;
+    subjectRef.current = initialSubject;
+    queueMicrotask(() => setSubject(initialSubject));
+  }, [initialSubject]);
+
   useEffect(() => {
     let active = true;
+    setStorageScope(userKey);
     queueMicrotask(() => {
-      if (!active) return;
-      const restored = restoreSession(initialSubject, initialSubjectId);
+      if (!active || privateModeRef.current) return;
+      const restored = restoreSession(
+        initialSubjectRef.current,
+        initialSubjectId
+      );
       setSession(restored.session);
       setSubject(restored.subject);
       setSubjectId(restored.subjectId);
@@ -146,7 +156,7 @@ export function useChat(
     return () => {
       active = false;
     };
-  }, [initialSubject, initialSubjectId]);
+  }, [initialSubjectId, userKey]);
 
   useEffect(() => {
     subjectRef.current = subject;
@@ -243,15 +253,6 @@ export function useChat(
 
       inFlightRef.current = true;
       setError(null);
-      const active = ensureSession();
-      const userMessage = createMessage("user", text);
-      const withUser = {
-        ...active,
-        messages: [...active.messages, userMessage],
-      };
-      if (!privateModeRef.current) appendMessage(active.id, userMessage);
-      setSession(withUser);
-
       const assistantId = crypto.randomUUID();
       const placeholder: ChatMessage = {
         id: assistantId,
@@ -260,14 +261,27 @@ export function useChat(
         createdAt: Date.now(),
         isStreaming: true,
       };
-      setSession({ ...withUser, messages: [...withUser.messages, placeholder] });
       const controller = new AbortController();
       abortRef.current = controller;
       setStatus("streaming");
       let finalText = "";
       let finalMeta: StreamChatMetadata = {};
+      let sessionId: string | undefined;
 
       try {
+        const active = ensureSession();
+        sessionId = active.id;
+        const userMessage = createMessage("user", text);
+        const withUser = {
+          ...active,
+          messages: [...active.messages, userMessage],
+        };
+        if (!privateModeRef.current) appendMessage(active.id, userMessage);
+        setSession({
+          ...withUser,
+          messages: [...withUser.messages, placeholder],
+        });
+
         const result = await streamChat({
           subjectId: subjectIdRef.current,
           subject: subjectRef.current,
@@ -299,7 +313,7 @@ export function useChat(
           ...finalMeta,
           isStreaming: false,
         };
-        if (!privateModeRef.current) appendMessage(active.id, finalMessage);
+        if (!privateModeRef.current) appendMessage(sessionId, finalMessage);
         setSession((current) =>
           current
             ? {
@@ -325,8 +339,8 @@ export function useChat(
           ...finalMeta,
           isStreaming: false,
         };
-        if (finalText && !privateModeRef.current) {
-          appendMessage(active.id, partial);
+        if (sessionId && finalText && !privateModeRef.current) {
+          appendMessage(sessionId, partial);
         }
         setSession((current) =>
           current

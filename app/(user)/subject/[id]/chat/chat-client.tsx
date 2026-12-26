@@ -7,9 +7,10 @@ import { ChatInterface } from '@/components/chat/ChatInterface'
 
 interface ChatClientProps {
   subjectId: string
+  userKey: string
 }
 
-export function ChatClient({ subjectId }: ChatClientProps) {
+export function ChatClient({ subjectId, userKey }: ChatClientProps) {
   const [subjectName, setSubjectName] = useState('this subject')
   const [subjectCode, setSubjectCode] = useState<string | undefined>(undefined)
 
@@ -28,6 +29,7 @@ export function ChatClient({ subjectId }: ChatClientProps) {
   return (
     <ChatInterface
       enabled
+      userKey={userKey}
       subjectId={subjectId}
       initialSubject={subjectName}
       subjectCode={subjectCode}

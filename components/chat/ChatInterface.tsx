@@ -21,6 +21,8 @@ const DEFAULT_SUBJECTS: SubjectOption[] = [
 interface ChatInterfaceProps {
   /** Passed by the server so AI_ENABLED is never exposed as a public secret. */
   enabled?: boolean;
+  /** Opaque per-user key for namespacing stored chats. */
+  userKey: string;
   /** MongoDB Subject _id when embedded in kiitkatalogv2 /subject/[id]/chat. */
   subjectId?: string;
   /** Display name of the active subject. */
@@ -33,6 +35,7 @@ interface ChatInterfaceProps {
 
 export function ChatInterface({
   enabled = true,
+  userKey,
   subjectId: lockedSubjectId,
   initialSubject = DEFAULT_SUBJECTS[0].name,
   subjectCode,
@@ -58,7 +61,11 @@ export function ChatInterface({
     stopStreaming,
     clearHistory,
     requestSubjectSwitch,
-  } = useChat({ subjectId: lockedSubjectId, subjectName: initialSubject });
+  } = useChat({
+    subjectId: lockedSubjectId,
+    subjectName: initialSubject,
+    userKey,
+  });
 
   const isBusy = status === "streaming";
   const messages = session?.messages ?? [];
