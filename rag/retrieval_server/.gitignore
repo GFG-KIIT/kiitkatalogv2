@@ -1,0 +1,13 @@
+# Local configuration
+.env
+.env.*
+!.env.example
+
+# Python environment and bytecode
+.venv/
+__pycache__/
+*.py[cod]
+
+# Model and test caches
+.cache/
+.pytest_cache/

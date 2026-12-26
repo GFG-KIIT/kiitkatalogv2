@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+python-dotenv
+pymongo
+sentence-transformers
+einops
+flashrank
+httpx
+pytest
