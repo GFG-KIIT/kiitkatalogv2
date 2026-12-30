@@ -43,13 +43,6 @@ data, add it to the relevant file below, not inline in a page or component.
 - **Delete when:** The notes page fetches materials from the real API.
 - **Exported:** `INote`, `NoteFileType`, `MOCK_NOTES`, `getMockNotes`
 
-### `chat.ts`
-- **Replaces:** `POST /api/chat` (RAG response + cited sources)
-- **Used by:** `lib/hooks/use-chat.ts`
-- **Delete when:** `use-chat.ts` is updated to call the real streaming endpoint.
-- **Migration:** See the commented-out `_sendStream()` function in `lib/hooks/use-chat.ts`.
-- **Exported:** `IChatMessage`, `ICitedSource`, `ISuggestedQuestion`, `getSuggestedQuestions`, `getMockResponse`
-
 ### `analytics.ts`
 - **Not a mock** — this file contains a pure computation function (`computeAnalytics`)
   that derives analytics from any `IQuestion[]`. It does NOT contain hardcoded data.
@@ -75,10 +68,6 @@ Delete `semesters.ts` and `subjects.ts` once curriculum CRUD endpoints are live.
 **Phase 2 — AI pipeline:**
 Delete `questions.ts` once paper processing is complete and the API returns
 embedded questions with `parse_status: 'done'`.
-
-**Phase 3 — RAG chatbot:**
-Delete `chat.ts` once `POST /api/chat` is streaming real Gemini responses.
-Update `lib/hooks/use-chat.ts` — see migration comments in that file.
 
 **Phase 4 — Materials and contributions:**
 Delete `notes.ts` once `GET /api/subjects/:id/materials` is live.
